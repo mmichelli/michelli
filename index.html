@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>michelli.no</title>
+  <meta name="description" content="michelli.no — fra digital kunst til data science. Ny side kommer snart.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#07080a">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307080a'/%3E%3Cpath d='M8 44C20 20 30 52 42 28s14-8 14-8' fill='none' stroke='%235ee0b8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #07080a;
+      --ink: #e9eaee;
+      --muted: #8c929c;
+      --line: #1b1e24;
+      --accent: #5ee0b8;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { background: var(--bg); }
+    body {
+      color: var(--ink);
+      font-family: "Helvetica Neue", Helvetica, Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    canvas#field { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 0; cursor: crosshair; }
+    .veil {
+      position: fixed; inset: 0; z-index: 1; pointer-events: none;
+      background: linear-gradient(180deg, rgba(7,8,10,0) 0%, rgba(7,8,10,0) 38%, rgba(7,8,10,.82) 62%, rgba(7,8,10,.97) 80%);
+    }
+    .wrap {
+      position: relative; z-index: 2;
+      max-width: 46rem; margin: 0 auto;
+      padding: 0 clamp(1.5rem, 5vw, 3rem);
+      min-height: 100vh; display: flex; flex-direction: column;
+      pointer-events: none;
+    }
+    .wrap a, .wrap button { pointer-events: auto; }
+    header { padding-top: max(46vh, 18rem); }
+    h1 { font-weight: 500; font-size: clamp(3.5rem, 13vw, 7.5rem); letter-spacing: -.045em; line-height: .9; }
+    .meta { margin-top: 1.1rem; font-family: var(--mono); font-size: .8rem; line-height: 1.8; color: var(--muted); }
+    .meta b { color: var(--accent); font-weight: 400; }
+    .meta button {
+      font: inherit; color: var(--accent); background: none; cursor: pointer;
+      border: 1px solid #23413a; border-radius: 99px; padding: .05rem .6rem; margin-left: .35rem;
+    }
+    .meta button:hover, .meta button:focus-visible { background: #0f1e1a; outline: none; }
+    .status { margin-top: .9rem; font-size: .95rem; opacity: .85; }
+
+    section { margin-top: 3rem; }
+    h2 { font-family: var(--mono); font-weight: 400; font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding-bottom: .8rem; }
+    ul { list-style: none; border-bottom: 1px solid var(--line); }
+    li a {
+      display: grid; grid-template-columns: 1fr auto; gap: .3rem 1.5rem;
+      padding: 1rem 0; border-top: 1px solid var(--line);
+      color: inherit; text-decoration: none;
+    }
+    .name { font-family: var(--mono); font-size: .98rem; transition: color .2s; }
+    .desc { grid-column: 1; font-size: .9rem; line-height: 1.5; color: var(--muted); }
+    .url { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-family: var(--mono); font-size: .75rem; color: var(--muted); white-space: nowrap; transition: color .2s; }
+    .url::after { content: " \2197"; color: var(--accent); }
+    li a:hover .name, li a:focus-visible .name { color: var(--accent); }
+    li a:hover .url { color: var(--ink); }
+    li a:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
+    @media (max-width: 34rem) {
+      li a { grid-template-columns: 1fr; }
+      .url { grid-column: 1; grid-row: auto; margin-top: .3rem; }
+    }
+    footer { margin-top: auto; padding: 4rem 0 2.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem; font-family: var(--mono); font-size: .75rem; color: var(--muted); }
+    footer a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
+    footer a:hover { color: var(--accent); border-color: currentColor; }
+  </style>
+</head>
+<body>
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="veil" aria-hidden="true"></div>
+
+  <div class="wrap">
+    <header>
+      <h1>michelli</h1>
+      <p class="meta">
+        field <b id="seed">—</b> · <span id="desc">—</span>
+        <button id="reroll" type="button" title="Generate a new field (or click the field, or press R)">↻ new field</button><br>
+        <span lang="en">from digital art to data science</span>
+      </p>
+      <p class="status">Ny side kommer snart · <span lang="en">New site coming soon</span></p>
+    </header>
+
+    <section aria-labelledby="proj">
+      <h2 id="proj">Små prosjekter · <span lang="en">Side projects</span></h2>
+      <ul>
+        <li><a href="https://dropchat.michelli.no/">
+          <span class="name">dropchat</span>
+          <span class="desc" lang="en">Throwaway rooms for chat, big file transfers, calls and screen sharing — browser to browser.</span>
+          <span class="url">dropchat.michelli.no</span></a></li>
+        <li><a href="https://github.com/mmichelli/note-taker">
+          <span class="name">note-taker</span>
+          <span class="desc" lang="en">A local-first meeting-notes app for Mac, Windows and Linux — transcript and notes written on your own computer.</span>
+          <span class="url">github.com/note-taker</span></a></li>
+        <li><a href="https://mmichelli.github.io/Murrays-game/">
+          <span class="name">murray’s game</span>
+          <span class="desc" lang="en">The fishbowl party game — five rounds, English or Norwegian.</span>
+          <span class="url">github.io/Murrays-game</span></a></li>
+        <li><a href="https://mmichelli.github.io/sol-structures/">
+          <span class="name">sol structures</span>
+          <span class="desc" lang="en">Generative drawings after Sol LeWitt, each a short written instruction executed in the browser.</span>
+          <span class="url">github.io/sol-structures</span></a></li>
+        <li><a href="https://mmichelli.github.io/sol-0.1/">
+          <span class="name">sol 0.1</span>
+          <span class="desc" lang="en">Sol LeWitt wall drawings in p5.js, some perturbed by Oblique Strategies.</span>
+          <span class="url">github.io/sol-0.1</span></a></li>
+        <li><a href="https://mmichelli.github.io/High-Carb-Sports-Drinks/">
+          <span class="name">marathon fuel</span>
+          <span class="desc" lang="en">A pantry sports drink calculator for 42.195 km.</span>
+          <span class="url">github.io/High-Carb-Sports-Drinks</span></a></li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>&copy; <span id="y">2026</span> michelli.no</span>
+      <span><a href="https://github.com/mmichelli">GitHub</a> · <a href="https://x.com/__mario__">X</a> · <a href="https://www.linkedin.com/in/mario-michelli/">LinkedIn</a></span>
+    </footer>
+  </div>
+
+  <script>
+  (() => {
+    document.getElementById('y').textContent = new Date().getFullYear();
+
+    const cv = document.getElementById('field');
+    const ctx = cv.getContext('2d');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const $seed = document.getElementById('seed'), $desc = document.getElementById('desc');
+
+    // Seeded PRNG (mulberry32). Every visit gets a new seed; ?seed=… replays one.
+    let rs = 1;
+    const rand = () => { rs |= 0; rs = rs + 0x6D2B79F5 | 0; let t = Math.imul(rs ^ rs >>> 15, 1 | rs);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const pick = arr => arr[Math.floor(rand() * arr.length)];
+
+    // Generative grammar: every seed picks a field type, palette, scale, speed and density.
+    const PALETTES = [
+      { name: 'tidal',   hue: 168, spread: 40, sat: 70 },
+      { name: 'arctic',  hue: 200, spread: 30, sat: 60 },
+      { name: 'ember',   hue: 12,  spread: 35, sat: 80 },
+      { name: 'violet',  hue: 268, spread: 50, sat: 65 },
+      { name: 'moss',    hue: 95,  spread: 45, sat: 55 },
+      { name: 'mono',    hue: 220, spread: 0,  sat: 0  },
+      { name: 'aurora',  hue: 140, spread: 140, sat: 70 },
+    ];
+    const TYPES = ['waves', 'vortices', 'strata'];
+
+    let G, W, H, dpr, parts = [], t0 = 0, raf;
+
+    function generate(seed) {
+      // Mix the seed so neighbouring seeds give unrelated fields.
+      rs = Math.imul((seed ^ 0x9E3779B9) >>> 0, 0x85EBCA6B) >>> 0; for (let i = 0; i < 8; i++) rand();
+      const type = pick(TYPES), pal = pick(PALETTES);
+      const n = 3 + Math.floor(rand() * 4);
+      const scale = 220 + rand() * 520;
+      return {
+        seed, type, pal, scale,
+        speed: 1 + rand() * 1.4,
+        alpha: .46 + rand() * .22,
+        fade: .018 + rand() * .025,
+        life: 80 + rand() * 160,
+        drift: (rand() - .5) * .0005,
+        waves: Array.from({ length: n }, () => ({
+          fx: (rand() * 2 + .4) / scale, fy: (rand() * 2 + .4) / scale,
+          px: rand() * 6.283, py: rand() * 6.283, w: rand() * 1.4 + .6
+        })),
+        cores: Array.from({ length: n + 1 }, () => ({ x: rand(), y: rand() * .75, s: rand() < .5 ? -1 : 1, r: .12 + rand() * .22 })),
+        rot: rand() * 6.283,
+        bias: .6 + rand() * 1.2
+      };
+    }
+
+    // Velocity = curl of a scalar potential ψ, so the flow has no sinks:
+    // particles never pile up into one line, they keep circulating.
+    const V = [0, 0];
+    function vel(x, y, t) {
+      const g = G; let dx = 0, dy = 0;               // ∂ψ/∂x, ∂ψ/∂y
+      const amp = g.type === 'waves' ? 1 : .45;
+      for (const w of g.waves) {
+        const ax = x * w.fx + w.px + t * g.drift, ay = y * w.fy + w.py - t * g.drift;
+        dx += amp * w.w * w.fx * Math.cos(ax) * Math.cos(ay) * g.scale;
+        dy -= amp * w.w * w.fy * Math.sin(ax) * Math.sin(ay) * g.scale;
+      }
+      if (g.type === 'vortices') {
+        const m = Math.max(W, H);
+        for (const c of g.cores) {
+          const r = c.r * m, ex = x - c.x * W, ey = y - c.y * H;
+          const k = c.s * 6 * Math.exp(-(ex * ex + ey * ey) / (r * r)) / r;
+          dx -= k * ex; dy -= k * ey;
+        }
+      } else if (g.type === 'strata') {              // a prevailing wind, bent by the waves
+        dx += -Math.sin(g.rot) * g.bias * 2; dy += Math.cos(g.rot) * g.bias * 2;
+      }
+      const vx = dy, vy = -dx, len = Math.hypot(vx, vy) || 1;
+      V[0] = vx / len; V[1] = vy / len;
+    }
+
+    const spawn = p => {
+      p.x = rand() * W; p.y = rand() * H;
+      p.life = G.life * (.5 + rand());
+      p.h = (rand() - .5) * G.pal.spread; p.l = 48 + rand() * 28;
+      return p;
+    };
+
+    function start(seed) {
+      G = generate(seed);
+      dpr = Math.min(devicePixelRatio || 1, 2);
+      W = innerWidth; H = innerHeight;
+      cv.width = W * dpr; cv.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#07080a'; ctx.fillRect(0, 0, W, H);
+      const count = Math.round(Math.min(2600, W * H / 480));
+      parts = Array.from({ length: count }, () => spawn({}));
+      $seed.textContent = '#' + seed.toString(36);
+      $desc.textContent = `${G.type} · ${G.pal.name} · ${count.toLocaleString('en').replace(',', ' ')} particles`;
+      const u = new URL(location); u.searchParams.set('seed', seed.toString(36)); history.replaceState(null, '', u);
+      cancelAnimationFrame(raf);
+      if (reduce) { for (const p of parts) p.life = 1e9; step(0, 45); }
+      else { step(0, 24); t0 = performance.now(); raf = requestAnimationFrame(frame); }
+    }
+
+    function step(t, steps) {
+      ctx.lineWidth = .8;
+      const { pal, alpha, speed } = G;
+      for (const p of parts) {
+        ctx.strokeStyle = `hsla(${pal.hue + p.h},${pal.sat}%,${p.l}%,${alpha})`;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y);
+        for (let i = 0; i < steps; i++) {
+          vel(p.x, p.y, t);
+          p.x += V[0] * speed; p.y += V[1] * speed;
+          ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+        if (--p.life < 0 || p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) spawn(p);
+      }
+    }
+
+    function frame(now) {
+      ctx.fillStyle = `rgba(7,8,10,${G.fade})`;
+      ctx.fillRect(0, 0, W, H);
+      step(now - t0, 2);
+      raf = requestAnimationFrame(frame);
+    }
+
+    const newSeed = () => (Math.random() * 2 ** 32) >>> 0;
+    const fromUrl = new URLSearchParams(location.search).get('seed');
+    start(fromUrl ? parseInt(fromUrl, 36) >>> 0 : newSeed());
+
+    document.getElementById('reroll').addEventListener('click', () => start(newSeed()));
+    cv.addEventListener('click', () => start(newSeed()));
+    addEventListener('keydown', e => { if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) start(newSeed()); });
+    let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => start(G.seed), 250); });
+  })();
+  </script>
+</body>
+</html>

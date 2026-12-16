@@ -151,7 +151,8 @@
       { name: 'aurora',  hue: 140, spread: 140, sat: 70 },
     ];
     // Three flow fields, four kinds of flocking, and four other small worlds.
-    const TYPES = ['waves', 'vortices', 'strata', 'flock', 'hunt', 'school', 'swarm', 'slime', 'fireflies', 'attractor', 'orbits'];
+    const TYPES = ['waves', 'vortices', 'strata', 'flock', 'hunt', 'school', 'swarm', 'slime', 'fireflies', 'attractor', 'orbits',
+      'life', 'ants', 'chladni', 'coral', 'spirals', 'filings'];
     const FIELD = { max: 1700, per: 760, lw: 1, fm: 1, fa: 0, ab: .08, lb: 0 };
     // max / per: how many particles; lw: line width; fm, fa: how fast trails fade; ab, lb: brightness
     const CFG = {
@@ -163,6 +164,12 @@
       slime:     { max: 3000, per: 430,  lw: 1,   fm: 1.4, fa: .03,  ab: -.12, lb: 4 },
       fireflies: { max: 340,  per: 3400, lw: 1,   fm: 1,   fa: .1,   ab: .3,  lb: 14 },
       attractor: { max: 1500, per: 800,  lw: 1,   fm: .6,  fa: .012, ab: -.08, lb: 6 },
+      life:      { max: 700,  per: 1800, lw: 3.2, fm: 1,   fa: .14,  ab: .4,  lb: 14 },
+      chladni:   { max: 3000, per: 430,  lw: 1,   fm: 1,   fa: .14,  ab: .4,  lb: 16 },
+      filings:   { max: 0,    per: 1,    lw: 1.2, fm: 1,   fa: .3,   ab: .35, lb: 12 },
+      ants:      { max: 0, per: 1, lb: 0, ab: 0, nofade: true },      // these three paint cells, not particles
+      coral:     { max: 0, per: 1, lb: 0, ab: 0, nofade: true },
+      spirals:   { max: 0, per: 1, lb: 0, ab: 0, nofade: true },
       orbits:    { max: 800,  per: 1500, lw: 1,   fm: .45, fa: .006, ab: .05, lb: 4 },
     };
 
@@ -229,6 +236,24 @@
       const nm = 1 + Math.floor(rand() * 3);
       if (type === 'orbits') g.masses = Array.from({ length: nm }, (_, i) => ({
         x: (i + .5 + (rand() - .5) * .5) / nm, y: .15 + rand() * .4, m: .7 + rand() * .8, s: rand() < .5 ? -1 : 1 }));
+      if (type === 'life') {                         // particle life: a random table of who is drawn to whom
+        g.K = 4 + Math.floor(rand() * 2); g.R = 60 + rand() * 30;
+        g.A = Array.from({ length: g.K }, () => Array.from({ length: g.K }, () => rand() * 2 - 1));
+      }
+      if (type === 'ants') {                         // Langton's ants with longer rule strings (turmites)
+        g.rule = [...pick(['RL', 'RLR', 'LLRR', 'RLLR', 'LRRRRRLLR', 'LLRRRLRLRLLR', 'RRLLLRLLLRRR'])].map(c => c === 'R' ? 1 : -1);
+        g.ants = Array.from({ length: 3 + Math.floor(rand() * 5) }, () => ({ x: .1 + rand() * .8, y: .08 + rand() * .55, d: Math.floor(rand() * 4) }));
+        g.sps = 10 + Math.floor(rand() * 26);
+      }
+      if (type === 'chladni') {                      // sand on a vibrating plate; the note changes every few seconds
+        g.modes = Array.from({ length: 7 }, () => { const n = 1 + Math.floor(rand() * 7); let m = 1 + Math.floor(rand() * 7); if (m === n) m = n % 7 + 1; return [n, m]; });
+        g.sgn = rand() < .5 ? -1 : 1; g.hold = 7000 + rand() * 5000;
+      }
+      if (type === 'coral') { const fk = pick([[.035, .06], [.0367, .0649], [.03, .062], [.039, .058], [.055, .062], [.029, .057]]); g.F = fk[0]; g.K = fk[1]; g.blobs = Array.from({ length: 26 }, () => [rand(), rand() * .8, rand()]); }
+      if (type === 'spirals') g.N = 8 + Math.floor(rand() * 7);
+      if (type === 'filings') g.poles = Array.from({ length: 2 + Math.floor(rand() * 4) }, (_, i) => ({
+        x: .1 + rand() * .8, y: .05 + rand() * .6, q: i % 2 ? -1 : 1, ax: .05 + rand() * .15, ay: .04 + rand() * .12,
+        f1: (.1 + rand() * .3) / 1000, f2: (.1 + rand() * .3) / 1000, ph: rand() * 6.283 }));
       return g;
     }
 
@@ -307,9 +332,10 @@
         `hsla(${G.pal.hue + (b / (NB - 1) - .5) * G.pal.spread},${G.pal.sat}%,${50 + ((b * 5) % NB) / NB * 26 + C.lb}%,${Math.min(1, G.alpha + C.ab)})`);
       groups = Array.from({ length: NB }, () => []);
       parts.forEach((p, i) => groups[i % NB].push(p));
+      if (INIT[G.type]) INIT[G.type]();
       last = 0;
       cancelAnimationFrame(raf);
-      const warm = G.type === 'slime' || G.type === 'attractor' ? 90 : 30;
+      const warm = { slime: 90, attractor: 90, coral: 190, ants: 220, spirals: 3, chladni: 120 }[G.type] || 30;
       if (reduce) { for (const p of parts) p.life = 1e9; for (let i = 0; i < warm * 2; i++) step(i * 16, 1); }
       else { for (let i = 0; i < warm; i++) step(i * 16, 1); t0 = performance.now() - warm * 16; raf = requestAnimationFrame(frame); }
     }
@@ -501,7 +527,186 @@
       }
     }
 
-    const STEP = { flock: agents, hunt: agents, school: agents, swarm: agents, slime, fireflies, attractor, orbits };
+    // Particle life: every colour is attracted to, or repelled by, every other colour
+    // according to a random table. Chasers, cells and little organisms fall out of it.
+    function life(t, k) {
+      const g = G, n = parts.length, R = g.R, R2 = R * R;
+      const cols = Math.ceil(W / R) + 1, rows = Math.ceil(H / R) + 1;
+      if (!head || head.length !== cols * rows) head = new Int32Array(cols * rows);
+      if (!next || next.length !== n) next = new Int32Array(n);
+      head.fill(-1);
+      for (let i = 0; i < n; i++) {
+        const p = parts[i];
+        p.c = Math.min(cols - 1, Math.max(0, p.x / R | 0)) + cols * Math.min(rows - 1, Math.max(0, p.y / R | 0));
+        next[i] = head[p.c]; head[p.c] = i;
+      }
+      for (let i = 0; i < n; i++) {
+        const p = parts[i], cx0 = p.c % cols, cy0 = p.c / cols | 0, row = g.A[p.sp];
+        let fx = 0, fy = 0;
+        for (let gy = Math.max(0, cy0 - 1); gy <= Math.min(rows - 1, cy0 + 1); gy++)
+          for (let gx = Math.max(0, cx0 - 1); gx <= Math.min(cols - 1, cx0 + 1); gx++)
+            for (let j = head[gx + cols * gy]; j !== -1; j = next[j]) {
+              if (j === i) continue;
+              const q = parts[j], ex = q.x - p.x, ey = q.y - p.y, d2 = ex * ex + ey * ey;
+              if (d2 > R2 || d2 < .01) continue;
+              const dist = Math.sqrt(d2), d = dist / R, f = d < .3 ? d / .3 - 1 : row[q.sp] * (1 - Math.abs(2 * d - 1.3) / .7);
+              fx += ex / dist * f; fy += ey / dist * f;
+            }
+        if (M.a > .01) {
+          const ex = p.x - M.x, ey = p.y - M.y, d = Math.hypot(ex, ey) + 1, f = M.a * Math.exp(-(d * d) / (M.r * M.r)) * 2.5;
+          fx += ex / d * f; fy += ey / d * f;
+        }
+        p.nx = (p.vx + fx * .22) * .86; p.ny = (p.vy + fy * .22) * .86;
+      }
+      ctx.lineWidth = C.lw; ctx.lineCap = 'round';
+      for (let b = 0; b < g.K; b++) {
+        ctx.strokeStyle = styles[b]; ctx.beginPath();
+        for (const p of groups[b]) {
+          ctx.moveTo(p.x, p.y); p.vx = p.nx; p.vy = p.ny; p.x += p.vx * k; p.y += p.vy * k; ctx.lineTo(p.x + .1, p.y + .1);
+          wrap(p);
+        }
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+    }
+
+    // Chladni figures: sand on a vibrating plate hops about until it lands where the plate is still.
+    function chladni(t, k) {
+      const g = G, md = g.modes[Math.floor(t / g.hold) % g.modes.length], n = md[0] * Math.PI / W, m = md[1] * Math.PI / H,
+        n2 = md[1] * Math.PI / W, m2 = md[0] * Math.PI / H, r2 = M.r * M.r;
+      for (let b = 0; b < NB; b++) {
+        ctx.fillStyle = styles[b]; ctx.beginPath();
+        for (const p of groups[b]) {
+          let amp = Math.abs(Math.cos(n * p.x) * Math.cos(m * p.y) - g.sgn * Math.cos(n2 * p.x) * Math.cos(m2 * p.y));
+          if (M.a > .05) amp += M.a * 1.6 * Math.exp(-((p.x - M.x) ** 2 + (p.y - M.y) ** 2) / r2);   // the pointer shakes the plate
+          const st = (.25 + amp * 7) * k, an = Math.random() * 6.283;
+          p.x += Math.cos(an) * st; p.y += Math.sin(an) * st;
+          if (p.x < 0) p.x = -p.x; else if (p.x > W) p.x = 2 * W - p.x;
+          if (p.y < 0) p.y = -p.y; else if (p.y > H) p.y = 2 * H - p.y;
+          ctx.rect(p.x, p.y, 1.7, 1.7);
+        }
+        ctx.fill();
+      }
+    }
+
+    // Iron filings: a few drifting magnetic poles, and a carpet of needles that line up with them.
+    function filings(t, k) {
+      const g = G, ps = g.poles;
+      for (const l of ps) { l.cx = (l.x + Math.cos(t * l.f1 + l.ph) * l.ax) * W; l.cy = (l.y + Math.sin(t * l.f2 + l.ph) * l.ay) * H; }
+      ctx.lineWidth = C.lw;
+      for (let b = 0; b < NB; b++) {
+        ctx.strokeStyle = styles[b]; ctx.beginPath();
+        const pts = g.pts[b];
+        for (let i = 0; i < pts.length; i += 2) {
+          const x = pts[i], y = pts[i + 1]; let ex = 0, ey = 0;
+          for (const l of ps) { const dx = x - l.cx, dy = y - l.cy, r2 = dx * dx + dy * dy + 300; ex += l.q * dx / r2; ey += l.q * dy / r2; }
+          if (M.a > .05) { const dx = x - M.x, dy = y - M.y, r2 = dx * dx + dy * dy + 300, q = g.spin * 1.6 * M.a; ex += q * dx / r2; ey += q * dy / r2; }   // the pointer is a magnet
+          const len = Math.hypot(ex, ey) || 1, ux = ex / len * 7, uy = ey / len * 7;
+          ctx.moveTo(x - ux, y - uy); ctx.lineTo(x + ux, y + uy);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // --- Three worlds that live on a coarse grid of cells and are painted as an image. ---
+    let oc, octx, img, px32, lut, cw, ch, cs, pad = 0, A1, A2, B1, B2, S1, S2, antCols;
+    const hsl = (h, sv, l) => { const a = sv * Math.min(l, 1 - l), f = n => { const q = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(q - 3, 9 - q, 1)))); }; return [f(0), f(8), f(4)]; };
+    function gridInit(cells, padding) {             // padding: extra cells off-screen, so wall effects stay out of sight
+      pad = padding; cs = Math.max(3, Math.ceil(Math.sqrt(W * H / cells)));
+      cw = Math.ceil(W / cs) + pad * 2; ch = Math.ceil(H / cs) + pad * 2;
+      oc = document.createElement('canvas'); oc.width = cw; oc.height = ch; octx = oc.getContext('2d');
+      img = octx.createImageData(cw, ch); px32 = new Uint32Array(img.data.buffer);
+    }
+    function makeLut(n, light) {
+      lut = new Uint32Array(n);
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1), c = hsl(((G.pal.hue + (t - .5) * (G.pal.spread + 50)) % 360 + 360) % 360, G.pal.sat / 100, light(t));
+        lut[i] = 255 << 24 | c[2] << 16 | c[1] << 8 | c[0];
+      }
+    }
+    const blit = () => { octx.putImageData(img, 0, 0); ctx.drawImage(oc, -pad * cs, -pad * cs, cw * cs, ch * cs); };
+
+    // Coral (Gray–Scott reaction–diffusion): two chemicals, one feeding on the other.
+    function coral(t, k) {
+      const F = G.F, K = G.K;
+      if (M.a > .3) {                                 // the pointer drips in more of the second chemical
+        const cx = (M.x / cs | 0) + pad, cy = (M.y / cs | 0) + pad;
+        for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++) if (x > 0 && y > 0 && x < cw - 1 && y < ch - 1) B1[x + cw * y] = .9;
+      }
+      for (let it = 0; it < 5; it++) {
+        for (let y = 1; y < ch - 1; y++) for (let i = y * cw + 1, e = i + cw - 2; i < e; i++) {
+          const a = A1[i], b = B1[i], r = a * b * b;
+          A2[i] = a + .16 * (A1[i - 1] + A1[i + 1] + A1[i - cw] + A1[i + cw] - 4 * a) - r + F * (1 - a);
+          B2[i] = b + .08 * (B1[i - 1] + B1[i + 1] + B1[i - cw] + B1[i + cw] - 4 * b) + r - (K + F) * b;
+        }
+        let s = A1; A1 = A2; A2 = s; s = B1; B1 = B2; B2 = s;
+      }
+      for (let i = 0, n = cw * ch; i < n; i++) { const v = B1[i] * 640 | 0; px32[i] = lut[v > 255 ? 255 : v]; }
+      blit();
+    }
+
+    function spiralGen(N) {
+      for (let y = 1; y < ch - 1; y++) for (let i = y * cw + 1, e = i + cw - 2; i < e; i++) {
+        const v = S1[i], nx = v + 1 === N ? 0 : v + 1;
+        S2[i] = (S1[i - 1] === nx || S1[i + 1] === nx || S1[i - cw] === nx || S1[i + cw] === nx ||
+          S1[i - cw - 1] === nx || S1[i - cw + 1] === nx || S1[i + cw - 1] === nx || S1[i + cw + 1] === nx) ? nx : v;
+      }
+      const s = S1; S1 = S2; S2 = s;
+    }
+
+    // Spirals (cyclic cellular automaton): each cell is eaten by the next colour in the cycle.
+    function spirals(t, k) {
+      const g = G; g.tick = (g.tick || 0) + k; if (g.tick < 3) return; g.tick = 0;
+      const N = g.N;
+      if (M.a > .5 && Math.hypot(M.vx, M.vy) > 1) {  // a moving pointer scrambles the cells under it
+        const cx = (M.x / cs | 0) + pad, cy = (M.y / cs | 0) + pad;
+        for (let y = cy - 3; y <= cy + 3; y++) for (let x = cx - 3; x <= cx + 3; x++) if (x > 0 && y > 0 && x < cw - 1 && y < ch - 1) S1[x + cw * y] = Math.random() * N | 0;
+      }
+      spiralGen(N);
+      for (let i = 0, n = cw * ch; i < n; i++) px32[i] = lut[S1[i]];
+      blit();
+    }
+
+    // Ants (Langton): each ant reads the colour under it, turns left or right, repaints the cell, steps on.
+    function ants(t, k) {
+      const g = G, rule = g.rule, n = rule.length;
+      if (M.a > .6 && Math.hypot(M.vx, M.vy) > 3 && Math.random() < .06 && g.ants.length < 20)   // a moving pointer drops new ants
+        g.ants.push({ x: Math.min(cw - 1, M.x / cs | 0), y: Math.min(ch - 1, M.y / cs | 0), d: Math.random() * 4 | 0 });
+      for (const a of g.ants) for (let st = 0; st < g.sps; st++) {
+        const i = a.x + a.y * cw, v = S1[i], v2 = v + 1 === n ? 0 : v + 1;
+        a.d = (a.d + rule[v] + 4) % 4; S1[i] = v2;
+        ctx.fillStyle = antCols[v2]; ctx.fillRect(a.x * cs, a.y * cs, cs, cs);
+        if (a.d === 0) a.y = (a.y + ch - 1) % ch; else if (a.d === 1) a.x = (a.x + 1) % cw; else if (a.d === 2) a.y = (a.y + 1) % ch; else a.x = (a.x + cw - 1) % cw;
+      }
+    }
+
+    const INIT = {
+      life() { groups = Array.from({ length: NB }, () => []); parts.forEach((p, i) => { p.sp = i % G.K; p.vx = p.vy = 0; groups[p.sp].push(p); }); },
+      filings() {
+        const sp = 22; G.pts = Array.from({ length: NB }, () => []);
+        let i = 0; for (let y = sp / 2; y < H; y += sp) for (let x = sp / 2; x < W; x += sp) G.pts[i++ % NB].push(x + (rand() - .5) * 12, y + (rand() - .5) * 12);
+      },
+      coral() {
+        gridInit(50000, 10); A1 = new Float32Array(cw * ch).fill(1); A2 = new Float32Array(cw * ch).fill(1); B1 = new Float32Array(cw * ch); B2 = new Float32Array(cw * ch);
+        for (const b of G.blobs) { const cx = b[0] * cw | 0, cy = b[1] * ch | 0, r = 2 + (b[2] * 3 | 0);
+          for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if (x > 0 && y > 0 && x < cw - 1 && y < ch - 1) { B1[x + cw * y] = .5 + b[2] * .4; A1[x + cw * y] = .5; } }
+        makeLut(256, t => .03 + t * .33);
+      },
+      spirals() {
+        gridInit(22000, 2); S1 = new Uint8Array(cw * ch); S2 = new Uint8Array(cw * ch);
+        for (let i = 0; i < S1.length; i++) S1[i] = S2[i] = rand() * G.N | 0;
+        for (let i = 0; i < 700; i++) spiralGen(G.N);   // skip the noisy start; open on formed spirals
+        makeLut(G.N, t => .05 + .3 * (1 - Math.abs(2 * t - 1))); G.tick = 3;
+      },
+      ants() {
+        gridInit(90000, 0); S1 = new Uint8Array(cw * ch);
+        for (const a of G.ants) { a.x = a.x * cw | 0; a.y = a.y * ch | 0; }
+        const n = G.rule.length;
+        antCols = Array.from({ length: n }, (_, v) => v === 0 ? '#07080a' : `hsl(${G.pal.hue + (v / n - .5) * (G.pal.spread + 40)},${G.pal.sat}%,${20 + v / n * 34}%)`);
+      },
+    };
+
+    const STEP = { flock: agents, hunt: agents, school: agents, swarm: agents, slime, fireflies, attractor, orbits, life, chladni, filings, coral, spirals, ants };
 
     // k scales the step to the real frame time, so motion is even at any refresh rate.
     function step(t, k) {
@@ -531,8 +736,7 @@
       M.vx += ((M.x - px) - M.vx) * .2; M.vy += ((M.y - py) - M.vy) * .2;
       M.ta = Math.max(M.ta * .985, M.inside ? .45 : 0);   // settles to a gentle pull while resting
       M.a += (M.ta - M.a) * .1;
-      ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`;
-      ctx.fillRect(0, 0, W, H);
+      if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`; ctx.fillRect(0, 0, W, H); }
       step(now - t0, k);
     }
 

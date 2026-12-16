@@ -47,7 +47,7 @@
         linear-gradient(180deg, rgba(7,8,10,0) 42%, rgba(7,8,10,.55) 76%, rgba(7,8,10,.93) 100%);
     }
     .wrap { position: relative; z-index: 2; max-width: 62rem; margin: 0 auto; padding: 0 var(--gutter); min-height: 100vh; display: flex; flex-direction: column; pointer-events: none; }
-    .wrap a { pointer-events: auto; }
+    .wrap a, .wrap button { pointer-events: auto; }
 
     /* First screen: the field, and the name. The list only peeks in at the bottom edge. */
     header { position: relative; min-height: calc(100vh - 4.6rem); min-height: calc(100svh - 4.6rem); display: flex; align-items: flex-end; padding-bottom: clamp(1.25rem, 4vh, 2.75rem); }
@@ -93,7 +93,9 @@
     footer { margin-top: auto; padding: 4.5rem 0 2.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem 2rem; font: 400 .74rem var(--mono); color: var(--muted); }
     footer nav { display: flex; gap: 1.5rem; }
     footer a { color: inherit; text-decoration: none; transition: color .25s; }
-    footer a:hover { color: var(--accent); }
+    footer a:hover, #snd:hover { color: var(--accent); }
+    #snd { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; transition: color .25s; }
+    #snd[aria-pressed="false"] { text-decoration: line-through; opacity: .6; }
     @media (prefers-reduced-motion: reduce) { h1, li, .name, .links a, .links a::after { transition: none; } }
   </style>
 </head>
@@ -155,7 +157,7 @@
 
     <footer>
       <span>&copy; <span id="y">2026</span> michelli.no</span>
-      <nav aria-label="Elsewhere"><a href="https://github.com/mmichelli">GitHub</a><a href="https://x.com/__mario__">X</a><a href="https://www.linkedin.com/in/mario-michelli/">LinkedIn</a><a href="https://www.instagram.com/mmichelli/">Instagram</a></nav>
+      <nav aria-label="Elsewhere"><a href="https://github.com/mmichelli">GitHub</a><a href="https://x.com/__mario__">X</a><a href="https://www.linkedin.com/in/mario-michelli/">LinkedIn</a><a href="https://www.instagram.com/mmichelli/">Instagram</a><button id="snd" type="button" aria-pressed="true">Sound</button></nav>
     </footer>
   </div>
 
@@ -852,110 +854,346 @@
     }
 
     // --- The wordmark is interactive, and how it behaves is rolled along with the field. ---
-    // flex: letters swell or thin out near the pointer. jelly: letters are pushed about and
-    // spring back. scatter: the name is made of pixels that fly apart and reassemble.
-    // dance: letters bob and take colour near the pointer. taffy: letters stretch and lean towards it.
+    // Four modes move the real letters (flex, jelly, taffy, dance). The rest redraw the name on a
+    // canvas from a sampled bitmap of it, each borrowing from a strand of computer-art history:
+    // schotter (Georg Nees, 1968), ascii (Knowlton & Harmon, 1966), lines (the 1970 pulsar plot),
+    // halftone, bars, glitch, mosaic, grow (after Casey Reas' Process) and scatter.
+    // Touching the name colours it, and once the page has been clicked, plays it.
     const mark = document.getElementById('mark'), fx = document.getElementById('markfx'), fxc = fx.getContext('2d');
     const TXT = mark.textContent;
     mark.setAttribute('aria-label', TXT);
     mark.innerHTML = [...TXT].map(c => `<span aria-hidden="true">${c}</span>`).join('');
-    const letters = [...mark.children].map(el => ({ el, x: 0, y: 0, vx: 0, vy: 0, r: 0, w: 0, last: -1 }));
+    const letters = [...mark.children].map(el => ({ el, x: 0, y: 0, vx: 0, vy: 0, r: 0, w: 0, last: -1, ck: 0 }));
+    const MODES = ['flex', 'jelly', 'taffy', 'dance', 'scatter', 'mosaic', 'ascii', 'glitch', 'grow', 'halftone', 'schotter', 'lines', 'bars'];
+    const CANVAS = new Set(MODES.slice(4));
+    const INK = '#eceef2', frac = v => v - Math.floor(v);
     let MK = { mode: 'none' }, dots = [], awake = 0;
 
+    // Sound: each letter is a note of a scale picked by the seed. Browsers only allow audio after a click, tap or key.
+    let AC = null, OUT = null, SCALE = [], muted = false;
+    try { muted = localStorage.getItem('mute') === '1'; } catch (e) {}
+    const SCALES = [[0, 3, 5, 7, 10], [0, 2, 4, 7, 9], [0, 1, 5, 7, 8], [0, 2, 3, 7, 8], [0, 2, 4, 6, 8, 10], [0, 2, 5, 7, 9]];
+    function tune(h) {
+      const sc = SCALES[(h >>> 8) % SCALES.length], root = 110 * 2 ** (((h >>> 4) % 8) / 12);
+      SCALE = Array.from({ length: 16 }, (_, i) => root * 2 ** ((sc[i % sc.length] + 12 * (i / sc.length | 0)) / 12));
+    }
+    function wake() {
+      if (muted) return;
+      if (!AC) {
+        const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+        AC = new A(); OUT = AC.createGain(); OUT.gain.value = .5;
+        const comp = AC.createDynamicsCompressor(), dl = AC.createDelay(1), fb = AC.createGain(), lp = AC.createBiquadFilter(), wet = AC.createGain();
+        dl.delayTime.value = .31; fb.gain.value = .4; lp.frequency.value = 1700; wet.gain.value = .4;
+        OUT.connect(comp); OUT.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(comp); comp.connect(AC.destination);
+      }
+      if (AC.state === 'suspended') AC.resume();
+    }
+    function pluck(i, vel, pan, when) {
+      if (!AC || muted) return;
+      const t = AC.currentTime + (when || 0), f = SCALE[i % SCALE.length], px = CANVAS.has(MK.mode);
+      const o = AC.createOscillator(), o2 = AC.createOscillator(), g = AC.createGain(), g2 = AC.createGain(), lp = AC.createBiquadFilter();
+      o.type = px ? 'square' : 'triangle'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2.005; g2.gain.value = .25;
+      lp.frequency.value = px ? 1400 + vel * 2200 : 5000;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime((.05 + vel * .2) * (px ? .5 : 1), t + .006); g.gain.exponentialRampToValueAtTime(.0008, t + (px ? .7 : 1.2));
+      o.connect(lp); lp.connect(g); o2.connect(g2); g2.connect(g);
+      if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan || 0; g.connect(p); p.connect(OUT); } else g.connect(OUT);
+      o.start(t); o2.start(t); o.stop(t + 1.3); o2.stop(t + 1.3);
+    }
+    const chime = () => { wake(); pluck(0, .5, -.3); pluck(2, .5, 0, .09); pluck(4, .5, .3, .18); };
+    addEventListener('pointerdown', wake); addEventListener('keydown', wake);
+    const snd = document.getElementById('snd');
+    const sndUI = () => { snd.setAttribute('aria-pressed', String(!muted)); };
+    snd.addEventListener('click', () => { muted = !muted; try { localStorage.setItem('mute', muted ? '1' : '0'); } catch (e) {} sndUI(); if (!muted) chime(); });
+    sndUI();
+
+    const hueAt = (off, T) => Math.round(G.pal.hue + off + T * 45) % 360;
+    function tint(l, a, i, T) {   // letters take colour in proportion to how hard they're being played with
+      a = Math.min(1, a); const k = a * 40 | 0;
+      if (k !== l.ck || k) { l.ck = k; l.el.style.color = k ? `hsl(${hueAt(i * 26, T)} ${Math.round(a * 92)}% ${Math.round(93 - a * 24)}%)` : ''; }
+    }
+
     function setMark(h) {
-      const W0 = 230 + h % 540, D0 = 75 + (h >>> 12) % 26;
-      const mode = reduce ? 'none' : ['flex', 'jelly', 'scatter', 'dance', 'taffy'][(h >>> 20) % 5];
-      MK = { mode, W0, D0, wave: -2, id: h };
+      const D0 = 75 + (h >>> 12) % 26;
+      const mode = reduce ? 'none' : MODES[(h >>> 20) % MODES.length];
+      const W0 = CANVAS.has(mode) ? 430 + h % 340 : 230 + h % 540;   // the drawn modes need some weight to stay readable
+      MK = { mode, W0, D0, wave: -2, id: h, hi: -1 };
+      tune(h);
       mark.style.cssText = ''; fx.style.display = 'none'; dots = [];
-      for (const l of letters) { l.el.style.cssText = ''; l.x = l.y = l.vx = l.vy = l.r = l.w = 0; l.last = -1; }
-      if (mode === 'scatter') {
-        // Canvas text can't take arbitrary variable-font widths, so this mode snaps to the nearest named width.
+      for (const l of letters) { l.el.style.cssText = ''; l.x = l.y = l.vx = l.vy = l.r = l.w = 0; l.last = -1; l.ck = 0; }
+      if (CANVAS.has(mode)) {
+        // Canvas text can't take arbitrary variable-font widths, so these modes snap to the nearest named width.
         MK.st = D0 < 81 ? ['condensed', 75] : D0 < 94 ? ['semi-condensed', 87.5] : ['normal', 100];
         mark.style.fontVariationSettings = 'normal'; mark.style.fontWeight = W0; mark.style.fontStretch = MK.st[1] + '%';
         mark.style.transition = 'none';
-        document.fonts.ready.then(() => { if (MK.id === h) buildDots(); });
-      } else {
-        mark.style.fontVariationSettings = `"wght" ${W0}, "wdth" ${D0}, "opsz" 96`;
-        if (mode === 'jelly') for (const l of letters) l.y = -120 - Math.random() * 260;   // letters drop in
-      }
+        document.fonts.ready.then(() => { if (MK.id === h) buildMask(); });
+      } else mark.style.fontVariationSettings = `"wght" ${W0}, "wdth" ${D0}, "opsz" 96`;
     }
 
-    function buildDots() {
-      const r = mark.getBoundingClientRect(), st = getComputedStyle(mark), fs = parseFloat(st.fontSize), P = Math.round(fs * .9);
-      const w = Math.ceil(r.width), h = Math.ceil(r.height), o = document.createElement('canvas'), c = o.getContext('2d', { willReadFrequently: true });
-      o.width = w + 40; o.height = h + 80;
-      c.font = `${MK.W0} ${fs}px Bricolage`;
-      if ('fontStretch' in c) c.fontStretch = MK.st[0];
+    function tinted(src, col) {
+      const o = document.createElement('canvas'), c = o.getContext('2d'); o.width = src.width; o.height = src.height;
+      c.drawImage(src, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = col; c.fillRect(0, 0, o.width, o.height); return o;
+    }
+
+    // Render the name once, off screen, and keep it as an image, a coarse grid and a summed-area table.
+    function buildMask() {
+      const m = MK, r = mark.getBoundingClientRect(), st = getComputedStyle(mark), fs = parseFloat(st.fontSize), P = Math.round(fs * .9);
+      const S = devicePixelRatio > 1.5 ? 2 : 1, Wc = Math.ceil(r.width) + P * 2, Hc = Math.ceil(r.height) + P * 2;
+      const o = document.createElement('canvas'), c = o.getContext('2d', { willReadFrequently: true });
+      o.width = Wc * S; o.height = Hc * S; c.scale(S, S);
+      c.font = `${m.W0} ${fs}px Bricolage`;
+      if ('fontStretch' in c) c.fontStretch = m.st[0];
       if ('letterSpacing' in c) c.letterSpacing = st.letterSpacing;
-      const m = c.measureText(TXT), asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
-      c.fillStyle = '#fff'; c.fillText(TXT, 20, 40 + (h - (asc + desc)) / 2 + asc);
+      const mt = c.measureText(TXT), asc = mt.fontBoundingBoxAscent, desc = mt.fontBoundingBoxDescent;
+      c.fillStyle = INK; c.fillText(TXT, P, P + (r.height - (asc + desc)) / 2 + asc);
       const d = c.getImageData(0, 0, o.width, o.height).data, cell = Math.max(2, Math.round(fs / 62));
-      dots = [];
-      for (let y = 0; y < o.height; y += cell) for (let x = 0; x < o.width; x += cell)
-        if (d[(y * o.width + x) * 4 + 3] > 110) {
-          const hx = x - 20 + P, hy = y - 40 + P;
-          dots.push({ hx, hy, x: hx + (Math.random() - .5) * w * .8, y: hy + (Math.random() - .5) * h * 3, vx: 0, vy: 0 });   // fly in from all over
-        }
-      MK.cell = cell; MK.P = P;
-      fx.width = w + P * 2; fx.height = h + P * 2;
-      fx.style.cssText = `display:block;left:${mark.offsetLeft - P}px;top:${mark.offsetTop - P}px;width:${fx.width}px;height:${fx.height}px`;
-      mark.style.color = 'transparent'; mark.style.textShadow = 'none'; awake = 240;
+      const gw = Math.ceil(Wc / cell), gh = Math.ceil(Hc / cell), g = new Uint8Array(gw * gh), sat = new Uint32Array((gw + 1) * (gh + 1)), cells = [];
+      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+        const py = Math.min(o.height - 1, (y + .5) * cell * S | 0), px = Math.min(o.width - 1, (x + .5) * cell * S | 0), v = d[(py * o.width + px) * 4 + 3] > 110 ? 1 : 0;
+        g[y * gw + x] = v; if (v) cells.push(y * gw + x);
+        sat[(y + 1) * (gw + 1) + x + 1] = v + sat[y * (gw + 1) + x + 1] + sat[(y + 1) * (gw + 1) + x] - sat[y * (gw + 1) + x];
+      }
+      if (!cells.length) return;
+      Object.assign(m, { o, S, Wc, Hc, P, cell, gw, gh, g, sat, cells, fs, tk: 0 });
+      fx.width = Wc * S; fx.height = Hc * S;
+      fx.style.cssText = `display:block;left:${mark.offsetLeft - P}px;top:${mark.offsetTop - P}px;width:${Wc}px;height:${Hc}px`;
+      fxc.setTransform(S, 0, 0, S, 0, 0); fxc.globalAlpha = 1; fxc.globalCompositeOperation = 'source-over';
+      if (m.mode === 'scatter') dots = cells.map(k => { const hx = (k % gw) * cell, hy = (k / gw | 0) * cell; return { hx, hy, x: hx, y: hy, vx: 0, vy: 0, c: Math.random() * 3 | 0 }; });
+      if (m.mode === 'glitch') { m.t1 = tinted(o, `hsl(${G.pal.hue} 95% 62%)`); m.t2 = tinted(o, `hsl(${(G.pal.hue + 150) % 360} 95% 62%)`); }
+      if (m.mode === 'grow') {
+        m.wk = Array.from({ length: Math.max(120, Math.min(700, cells.length / 9 | 0)) }, () => ({ x: -1, y: 0, a: Math.random() * 6.283 }));
+        for (let i = 0; i < 110; i++) DRAW.grow(m, 0, 0, false, 1, i / 60);   // already drawn when it appears
+      }
+      mark.style.color = 'transparent'; mark.style.textShadow = 'none'; awake = 3;
     }
+    function cov(m, x0, y0, x1, y1) {
+      if (x1 > m.gw) x1 = m.gw; if (y1 > m.gh) y1 = m.gh; if (x1 <= x0 || y1 <= y0) return 0;
+      const w = m.gw + 1, s = m.sat; return (s[y1 * w + x1] - s[y0 * w + x1] - s[y1 * w + x0] + s[y0 * w + x0]) / ((x1 - x0) * (y1 - y0));
+    }
+    const prox = (x, y, lx, ly, R, near) => { if (!near) return 0; const d = Math.hypot(x - lx, y - ly); return d < R ? 1 - d / R : 0; };
 
-    function markTick() {
-      const m = MK; if (m.mode === 'none') return;
-      const r = mark.getBoundingClientRect(); if (r.bottom < -150 || r.top > innerHeight + 150) return;
-      const px = M.tx, py = M.ty, on = M.inside, fs = r.height / .8;
-      if (m.mode === 'scatter') {
-        if (!dots.length) return;
-        const lx = px - r.left + m.P, ly = py - r.top + m.P, R = fs * .5, R2 = R * R;
-        const near = on && lx > -R && ly > -R && lx < fx.width + R && ly < fx.height + R;
+    const DRAW = {
+      // Pixels that are pushed off by the pointer, take colour, and find their way home.
+      scatter(m, lx, ly, near, R, T) {
         if (near) awake = 100;
         if (awake <= 0) return;                       // settled and nobody near: leave the last frame up
         awake--;
-        const s = m.cell - (m.cell > 2 ? 1 : .4), far = [];
-        fxc.clearRect(0, 0, fx.width, fx.height); fxc.fillStyle = '#eceef2'; fxc.beginPath();
+        const s = m.cell - (m.cell > 2 ? 1 : .4), far = [[], [], []], R2 = R * R;
+        fxc.clearRect(0, 0, m.Wc, m.Hc); fxc.fillStyle = INK; fxc.beginPath();
         for (const d of dots) {
           if (near) {
             const ex = d.x - lx, ey = d.y - ly, d2 = ex * ex + ey * ey;
             if (d2 < R2) { const dist = Math.sqrt(d2) + .01, f = 1 - dist / R; d.vx += ex / dist * f * 5 + M.vx * f * .25; d.vy += ey / dist * f * 5 + M.vy * f * .25; }
           }
           d.vx = (d.vx + (d.hx - d.x) * .05) * .86; d.vy = (d.vy + (d.hy - d.y) * .05) * .86; d.x += d.vx; d.y += d.vy;
-          if (Math.abs(d.x - d.hx) + Math.abs(d.y - d.hy) > 6) far.push(d.x, d.y); else fxc.rect(d.x, d.y, s, s);
+          if (Math.abs(d.x - d.hx) + Math.abs(d.y - d.hy) > 6) far[d.c].push(d.x, d.y); else fxc.rect(d.x, d.y, s, s);
         }
         fxc.fill();
-        fxc.fillStyle = ACC; fxc.beginPath();         // pixels that are out of place take the field's colour
-        for (let i = 0; i < far.length; i += 2) fxc.rect(far[i], far[i + 1], s, s);
+        for (let c = 0; c < 3; c++) {
+          fxc.fillStyle = `hsl(${hueAt(c * 45, T)} 90% 68%)`; fxc.beginPath();
+          for (let i = 0; i < far[c].length; i += 2) fxc.rect(far[c][i], far[c][i + 1], s, s);
+          fxc.fill();
+        }
+      },
+      // Resolution that won't sit still: waves of coarseness pass through, and the pointer blows pixels up.
+      mosaic(m, lx, ly, near, R, T) {
+        const N = 8, c = m.cell; fxc.clearRect(0, 0, m.Wc, m.Hc);
+        const big = [];
+        fxc.fillStyle = INK; fxc.beginPath();
+        for (let by = 0; by < m.gh; by += N) for (let bx = 0; bx < m.gw; bx += N) {
+          if (cov(m, bx, by, bx + N, by + N) <= 0) continue;
+          const v = .5 + .5 * Math.sin(bx * .21 + T * .9) * Math.cos(by * .33 - T * .7), f = prox((bx + N / 2) * c, (by + N / 2) * c, lx, ly, R * 1.6, near);
+          const lv = Math.max(0, Math.min(3, v * 1.7 + f * 3.4 | 0)), n = 1 << lv;
+          for (let sy = by; sy < by + N; sy += n) for (let sx = bx; sx < bx + N; sx += n) {
+            if (!lv) { if (m.g[sy * m.gw + sx]) fxc.rect(sx * c, sy * c, c, c); continue; }
+            const cc = cov(m, sx, sy, sx + n, sy + n); if (cc > .1) big.push(sx * c, sy * c, n * c - 1, cc, f > .02 ? lv : 0, bx);
+          }
+        }
         fxc.fill();
+        for (let i = 0; i < big.length; i += 6) {
+          fxc.globalAlpha = Math.min(1, .25 + big[i + 3]);
+          fxc.fillStyle = big[i + 4] ? `hsl(${hueAt(big[i + 4] * 40 + big[i + 5] * 2, T)} 88% 66%)` : INK;
+          fxc.fillRect(big[i], big[i + 1], big[i + 2], big[i + 2]);
+        }
+        fxc.globalAlpha = 1;
+      },
+      // The name set in small type, by density, as Knowlton and Harmon did with a photograph in 1966.
+      ascii(m, lx, ly, near, R, T, fs) {
+        if (m.tk++ % 3) return;
+        const cw = Math.max(4.2, fs * .037), ch = cw * 1.5, c = m.cell, RAMP = ':;+=xX#%@', HOT = '01<>/\\{}[]$&*';
+        fxc.clearRect(0, 0, m.Wc, m.Hc); fxc.font = `700 ${(ch * 1.02).toFixed(1)}px "JB Mono", monospace`; fxc.textBaseline = 'top';
+        for (let y = 0; y < m.Hc; y += ch) for (let x = 0; x < m.Wc; x += cw) {
+          const cc = cov(m, x / c | 0, y / c | 0, Math.ceil((x + cw) / c), Math.ceil((y + ch) / c)); if (cc < .34) continue;
+          const f = prox(x, y, lx, ly, R * 1.3, near);
+          if (f > Math.random() * .6) { fxc.fillStyle = `hsl(${hueAt(x * .4 + f * 120, T)} 92% 68%)`; fxc.fillText(HOT[Math.random() * HOT.length | 0], x, y); }
+          else {
+            fxc.fillStyle = INK; fxc.globalAlpha = .55 + .45 * cc;
+            fxc.fillText(Math.random() < .03 ? TXT[Math.random() * TXT.length | 0] : RAMP[Math.min(RAMP.length - 1, (cc + (Math.random() - .5) * .14) * RAMP.length | 0)], x, y);
+            fxc.globalAlpha = 1;
+          }
+        }
+      },
+      // Video that has lost sync: slices slip sideways and the colour channels come apart.
+      glitch(m, lx, ly, near, R, T, fs) {
+        const sh = Math.max(4, Math.round(fs * .05)), S = m.S, tq = Math.floor(T * 11), burst = Math.sin(T * .9) + Math.sin(T * 2.3) > 1.5;
+        fxc.clearRect(0, 0, m.Wc, m.Hc);
+        for (let y = 0, i = 0; y < m.Hc; y += sh, i++) {
+          const rn = frac(Math.sin(i * 12.9898 + tq * 78.233) * 43758.5453), rn2 = frac(Math.sin(i * 39.346 + tq * 11.135) * 24634.63);
+          let amp = rn2 < .05 ? fs * .04 : 0;
+          if (burst) amp += fs * .1;
+          if (near) { const dy = Math.abs(y + sh / 2 - ly); if (dy < R) amp += (1 - dy / R) * fs * (.1 + Math.min(.3, Math.hypot(M.vx, M.vy) * .02)); }
+          const off = (rn - .5) * 2 * amp;
+          if (Math.abs(off) > .6) {
+            fxc.globalAlpha = .85;
+            fxc.drawImage(m.t1, 0, y * S, m.Wc * S, sh * S, -off * 1.4 - 3, y, m.Wc, sh);
+            fxc.drawImage(m.t2, 0, y * S, m.Wc * S, sh * S, off * .45 + 3, y, m.Wc, sh);
+            fxc.globalAlpha = 1;
+          }
+          fxc.drawImage(m.o, 0, y * S, m.Wc * S, sh * S, off, y, m.Wc, sh);
+        }
+      },
+      // Lines that wander but may not leave the letters, so the name keeps drawing itself. The pointer rubs it out.
+      grow(m, lx, ly, near, R, T) {
+        const c = m.cell, g = m.g, gw = m.gw, inside = (x, y) => x >= 0 && y >= 0 && x < m.Wc && y < m.Hc && g[(y / c | 0) * gw + (x / c | 0)];
+        fxc.globalCompositeOperation = 'destination-out'; fxc.fillStyle = 'rgba(0,0,0,.03)'; fxc.fillRect(0, 0, m.Wc, m.Hc);
+        if (near) {
+          const gr = fxc.createRadialGradient(lx, ly, 0, lx, ly, R * .8); gr.addColorStop(0, 'rgba(0,0,0,.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+          fxc.fillStyle = gr; fxc.fillRect(lx - R, ly - R, R * 2, R * 2);
+        }
+        fxc.globalCompositeOperation = 'source-over';
+        const a = new Path2D(), b = new Path2D();
+        for (const k of m.wk) {
+          if (k.x < 0) { const q = m.cells[Math.random() * m.cells.length | 0]; k.x = (q % gw + .5) * c; k.y = ((q / gw | 0) + .5) * c; }
+          k.a += (Math.random() - .5) * 1.1;
+          let nx = k.x + Math.cos(k.a) * 1.7, ny = k.y + Math.sin(k.a) * 1.7;
+          if (!inside(nx, ny)) { k.a += 2 + Math.random() * 2.3; nx = k.x + Math.cos(k.a) * 1.7; ny = k.y + Math.sin(k.a) * 1.7; if (!inside(nx, ny)) { k.x = -1; continue; } }
+          const p = prox(k.x, k.y, lx, ly, R * 1.5, near) > 0 ? b : a; p.moveTo(k.x, k.y); p.lineTo(nx, ny); k.x = nx; k.y = ny;
+        }
+        fxc.lineWidth = 1.2; fxc.strokeStyle = 'rgba(236,238,242,.62)'; fxc.stroke(a);
+        fxc.strokeStyle = `hsl(${hueAt(0, T)} 92% 66%)`; fxc.stroke(b);
+      },
+      // Print dots that breathe, and swell into colour under the pointer.
+      halftone(m, lx, ly, near, R, T, fs) {
+        const n = Math.max(2, Math.round(fs / 22 / m.cell)), st = m.cell * n, hot = [];
+        fxc.clearRect(0, 0, m.Wc, m.Hc); fxc.fillStyle = INK; fxc.beginPath();
+        for (let by = 0; by < m.gh; by += n) for (let bx = 0; bx < m.gw; bx += n) {
+          const cc = cov(m, bx, by, bx + n, by + n); if (cc < .08) continue;
+          const x = (bx + n / 2) * m.cell, y = (by + n / 2) * m.cell, rad = st * .5 * Math.sqrt(cc) * (.74 + .26 * Math.sin(x * .035 + y * .02 - T * 2.4)), f = prox(x, y, lx, ly, R * 1.4, near);
+          if (f > 0) hot.push(x, y, rad * (1 + f * 1.4), f); else { fxc.moveTo(x + rad, y); fxc.arc(x, y, rad, 0, 6.2832); }
+        }
+        fxc.fill();
+        for (let i = 0; i < hot.length; i += 4) {
+          fxc.fillStyle = `hsl(${hueAt(hot[i + 3] * 150, T)} 90% 66%)`; fxc.globalAlpha = .85;
+          fxc.beginPath(); fxc.arc(hot[i], hot[i + 1], hot[i + 2], 0, 6.2832); fxc.fill();
+        }
+        fxc.globalAlpha = 1;
+      },
+      // After Georg Nees' Schotter (1968): a grid of plotted squares where order gives way to disorder.
+      schotter(m, lx, ly, near, R, T, fs) {
+        const n = Math.max(2, Math.round(fs / 16 / m.cell)), st = m.cell * n, ink = new Path2D(), hot = [];
+        fxc.clearRect(0, 0, m.Wc, m.Hc);
+        for (let by = 0; by < m.gh; by += n) for (let bx = 0; bx < m.gw; bx += n) {
+          const cc = cov(m, bx, by, bx + n, by + n); if (cc < .3) continue;
+          const x = (bx + n / 2) * m.cell, y = (by + n / 2) * m.cell, f = prox(x, y, lx, ly, R * 1.7, near);
+          const dis = Math.max(0, Math.sin(x * .006 - T * .55)) ** 3 * .8 + f * 1.6, k = bx * 7.13 + by * 3.71;
+          const rot = Math.sin(k * 12.9898 + T * .6) * dis * 1.3, ox = Math.sin(k * 4.1 + T * .8) * dis * st * .9, oy = Math.cos(k * 9.7 + T * .7) * dis * st * .9, h = st * .46;
+          const cs = Math.cos(rot) * h, sn = Math.sin(rot) * h, cx = x + ox, cy = y + oy;
+          if (f > .03) hot.push(cx, cy, cs, sn, f);
+          else { ink.moveTo(cx - cs + sn, cy - sn - cs); ink.lineTo(cx + cs + sn, cy + sn - cs); ink.lineTo(cx + cs - sn, cy + sn + cs); ink.lineTo(cx - cs - sn, cy - sn + cs); ink.closePath(); }
+        }
+        fxc.lineWidth = 1.15; fxc.strokeStyle = INK; fxc.stroke(ink);
+        for (let i = 0; i < hot.length; i += 5) {
+          const cx = hot[i], cy = hot[i + 1], cs = hot[i + 2], sn = hot[i + 3];
+          fxc.strokeStyle = `hsl(${hueAt(hot[i + 4] * 160, T)} 92% 68%)`; fxc.beginPath();
+          fxc.moveTo(cx - cs + sn, cy - sn - cs); fxc.lineTo(cx + cs + sn, cy + sn - cs); fxc.lineTo(cx + cs - sn, cy + sn + cs); fxc.lineTo(cx - cs - sn, cy - sn + cs); fxc.closePath(); fxc.stroke();
+        }
+      },
+      // Stacked traces that lift where the letters are, like the 1970 plot of pulsar CP 1919.
+      lines(m, lx, ly, near, R, T, fs) {
+        const c = m.cell, gap = Math.max(2.4, fs * .024), n = 1, amp = gap * .9;
+        fxc.clearRect(0, 0, m.Wc, m.Hc); fxc.lineWidth = 1.1; fxc.lineJoin = 'round';
+        const x0 = m.P * .7, x1 = m.Wc - m.P * .7;
+        for (let y = m.P * .75, j = 0; y < m.Hc - m.P * .7; y += gap, j++) {
+          const gy = y / c | 0, hot = near && Math.abs(y - ly) < R * .8;
+          fxc.beginPath(); let any = false;
+          for (let x = x0; x <= x1; x += c * n) {
+            const gx = x / c | 0, cc = cov(m, gx, gy, gx + 2, gy + 1);
+            let f = prox(x, y, lx, ly, R * 1.2, near);
+            const yy = y - cc * amp * (1 + .3 * Math.sin(x * .03 + j * 1.7 + T * 3)) - f * f * fs * .22 * (.4 + cc);
+            if (cc > 0 || f > 0) any = true;
+            x === x0 ? fxc.moveTo(x, yy) : fxc.lineTo(x, yy);
+          }
+          fxc.strokeStyle = hot ? `hsl(${hueAt(j * 14, T)} 90% 68%)` : any ? INK : 'rgba(236,238,242,.16)';
+          fxc.globalAlpha = any ? 1 : .6; fxc.stroke();
+        }
+        fxc.globalAlpha = 1;
+      },
+      // Flickering barcode columns, after Ryoji Ikeda's test patterns.
+      bars(m, lx, ly, near, R, T) {
+        if (m.tk++ % 2) return;
+        const c = m.cell, tq = Math.floor(T * 9);
+        fxc.clearRect(0, 0, m.Wc, m.Hc);
+        for (let bx = 0, i = 0; bx < m.gw; i++) {
+          const rn = frac(Math.sin(i * 12.9898 + 4.1) * 43758.5453), w = 1 + (rn * 3.4 | 0), fl = frac(Math.sin(i * 7.77 + tq * 3.31) * 9631.7);
+          const x = bx * c, f = near ? Math.max(0, 1 - Math.abs(x - lx) / (R * 1.1)) : 0;
+          if (fl > .1 + f * .35) {
+            fxc.fillStyle = f > .05 && fl < .75 ? `hsl(${hueAt(i * 33, T * 6)} 95% 64%)` : INK;
+            const ext = f * f * m.P * .8 * fl;      // near the pointer the bars overshoot the letters
+            let run = -1;
+            for (let gy = 0; gy <= m.gh; gy++) {
+              const on = gy < m.gh && cov(m, bx, gy, bx + w, gy + 1) > .45;
+              if (on && run < 0) run = gy;
+              if (!on && run >= 0) { fxc.fillRect(x, run * c - ext, w * c - (w > 1 ? 1 : .5), (gy - run) * c + ext * 2); run = -1; }
+            }
+          }
+          bx += w + (rn > .7 ? 1 : 0);
+        }
+      }
+    };
+
+    function markTick() {
+      const m = MK; if (m.mode === 'none') return;
+      const r = mark.getBoundingClientRect(); if (r.bottom < -150 || r.top > innerHeight + 150) return;
+      const px = M.tx, py = M.ty, on = M.inside, fs = r.height / .8, T = performance.now() / 1000;
+      // Crossing into a letter plays its note; the upper half of the name is an octave up.
+      let hi = -1;
+      if (on && py > r.top - r.height * .1 && py < r.bottom + r.height * .1)
+        for (let i = 0; i < letters.length; i++) { const x0 = r.left + letters[i].el.offsetLeft; if (px >= x0 && px < x0 + letters[i].el.offsetWidth) hi = i; }
+      if (hi !== m.hi) { m.hi = hi; if (hi >= 0) pluck(hi + (py < r.top + r.height * .45 ? 5 : 0), Math.min(1, Math.hypot(M.vx, M.vy) / 18), px / innerWidth * 1.4 - .7); }
+      if (CANVAS.has(m.mode)) {
+        if (!m.g) return;
+        const lx = px - r.left + m.P, ly = py - r.top + m.P, R = fs * .5;
+        DRAW[m.mode](m, lx, ly, on && lx > -R && ly > -R && lx < m.Wc + R && ly < m.Hc + R, R, T, fs);
         return;
       }
-      const R = fs * .75, T = performance.now() / 1000;
+      const R = fs * .75;
       m.wave += .12; if (m.wave > 80) m.wave = -2;    // every so often a ripple runs through the name on its own
       for (let i = 0; i < letters.length; i++) {
         const l = letters[i], el = l.el, dx = r.left + el.offsetLeft + el.offsetWidth / 2 - px, dy = r.top + r.height * .55 - py, d = Math.hypot(dx, dy);
         if (m.mode === 'flex') {
-          const t = Math.max(on ? Math.exp(-(d * d) / (R * R)) : 0, Math.max(0, 1 - Math.abs(i - m.wave) / 1.6));
-          l.w += (t - l.w) * .14;
+          const near = on ? Math.exp(-(d * d) / (R * R)) : 0, t = Math.max(near, Math.max(0, 1 - Math.abs(i - m.wave) / 1.6));
+          l.w += (t - l.w) * .14; l.r += (near - l.r) * .14;
           const wg = Math.round(m.W0 + ((m.W0 < 520 ? 800 : 200) - m.W0) * l.w), wd = Math.round(m.D0 + ((m.D0 < 88 ? 100 : 75) - m.D0) * l.w), key = wg * 1000 + wd;
           if (key !== l.last) { l.last = key; el.style.fontVariationSettings = `"wght" ${wg}, "wdth" ${wd}, "opsz" 96`; }
+          tint(l, l.r, i, T);
         } else if (m.mode === 'dance') {
           l.w += ((on && d < R * 1.2 ? 1 - d / (R * 1.2) : 0) - l.w) * .1;
           const y = Math.sin(T * 2.2 + i * .7) * fs * (.03 + l.w * .17), rot = Math.sin(T * 1.7 + i * 1.1) * (3 + l.w * 16);
           el.style.transform = `translateY(${y.toFixed(1)}px) rotate(${rot.toFixed(1)}deg)`;
-          const key = l.w * 60 | 0;
-          if (key !== l.last || key) { l.last = key; el.style.color = key ? `hsl(${Math.round(G.pal.hue + i * 26 + T * 50) % 360} ${Math.round(l.w * 92)}% ${Math.round(93 - l.w * 24)}%)` : ''; }
+          tint(l, l.w, i, T);
         } else if (m.mode === 'taffy') {
           const f = on && d < R * 1.4 ? 1 - d / (R * 1.4) : 0;
           const ty = f * (dy > 0 ? 1.1 : -.4), tx = f * Math.max(-1, Math.min(1, dx / R)) * 30;
           l.vy = (l.vy + (ty - l.y) * .16) * .8; l.y += l.vy; l.vx = (l.vx + (tx - l.x) * .16) * .8; l.x += l.vx;
           const key = (l.x * 20 | 0) * 4099 + (l.y * 200 | 0);
           if (key !== l.last) { l.last = key; el.style.transform = `skewX(${l.x.toFixed(1)}deg) scaleY(${(1 + l.y).toFixed(3)})`; }
+          tint(l, Math.abs(l.y) * 1.2 + Math.abs(l.x) / 40, i, T);
         } else {
           let ax = 0, ay = 0;
           if (on && d < R * 1.4) { const f = 1 - d / (R * 1.4); ax = dx / (d + 1) * f * 9 + M.vx * f * .5; ay = dy / (d + 1) * f * 9 + M.vy * f * .5; }
           l.vx = (l.vx + ax - l.x * .07) * .84; l.vy = (l.vy + ay - l.y * .07) * .84; l.x += l.vx; l.y += l.vy; l.r += (l.vx * 1.6 - l.r) * .2;
           const key = (l.x * 10 | 0) * 7919 + (l.y * 10 | 0) * 31 + (l.r * 10 | 0);
           if (key !== l.last) { l.last = key; el.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) rotate(${l.r.toFixed(1)}deg)`; }
+          tint(l, Math.hypot(l.x, l.y) / (fs * .35), i, T);
         }
       }
     }
@@ -981,7 +1219,7 @@
     const dim = () => veil.style.setProperty('--dim', Math.min(.84, scrollY / (innerHeight * .5) * .84).toFixed(2));
     addEventListener('scroll', dim, { passive: true }); dim();
 
-    cv.addEventListener('click', () => start(newSeed()));
+    cv.addEventListener('click', () => { start(newSeed()); chime(); });
     addEventListener('keydown', e => { if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) start(newSeed()); });
     let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => start(G.seed), 250); });
   })();

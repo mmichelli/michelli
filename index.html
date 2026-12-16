@@ -28,8 +28,9 @@
     }
     canvas#field { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 0; cursor: crosshair; }
     .veil {
+      --dim: 0;
       position: fixed; inset: 0; z-index: 1; pointer-events: none;
-      background: linear-gradient(180deg, rgba(7,8,10,0) 0%, rgba(7,8,10,0) 38%, rgba(7,8,10,.82) 62%, rgba(7,8,10,.97) 80%);
+      background: linear-gradient(180deg, rgba(7,8,10,var(--dim)) 0%, rgba(7,8,10,var(--dim)) 38%, rgba(7,8,10,.82) 62%, rgba(7,8,10,.97) 80%);
     }
     .wrap {
       position: relative; z-index: 2;
@@ -45,7 +46,7 @@
     section { margin-top: 3rem; }
     h2 { font-family: var(--mono); font-weight: 400; font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding-bottom: .8rem; }
     ul { list-style: none; border-bottom: 1px solid var(--line); }
-    li a {
+    li:not(.multi) > a, li.multi {
       display: grid; grid-template-columns: 1fr auto; gap: .3rem 1.5rem;
       padding: 1rem 0; border-top: 1px solid var(--line);
       color: inherit; text-decoration: none;
@@ -54,11 +55,16 @@
     .desc { grid-column: 1; font-size: .9rem; line-height: 1.5; color: var(--muted); }
     .url { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-family: var(--mono); font-size: .75rem; color: var(--muted); white-space: nowrap; transition: color .2s; }
     .url::after { content: " \2197"; color: var(--accent); }
+    li.multi .name { color: inherit; text-decoration: none; justify-self: start; }
+    li.multi .urls { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: .45rem; }
+    li.multi .url { text-decoration: none; }
+    li.multi a:hover, li.multi a:focus-visible { color: var(--accent); outline: none; }
     li a:hover .name, li a:focus-visible .name { color: var(--accent); }
     li a:hover .url { color: var(--ink); }
     li a:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
     @media (max-width: 34rem) {
-      li a { grid-template-columns: 1fr; }
+      li:not(.multi) > a, li.multi { grid-template-columns: 1fr; }
+      li.multi .urls { grid-column: 1; grid-row: auto; flex-direction: row; gap: 1.25rem; margin-top: .3rem; }
       .url { grid-column: 1; grid-row: auto; margin-top: .3rem; }
     }
     footer { margin-top: auto; padding: 4rem 0 2.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem; font-family: var(--mono); font-size: .75rem; color: var(--muted); }
@@ -86,6 +92,11 @@
           <span class="name">note-taker</span>
           <span class="desc" lang="en">A local-first meeting-notes app for Mac, Windows and Linux — transcript and notes written on your own computer.</span>
           <span class="url">github.com/note-taker</span></a></li>
+        <li class="multi">
+          <a class="name" href="https://swift-loop.com/">swift loop</a>
+          <span class="desc" lang="en">Turn one shape into a hundred — a Figma plugin for looping shapes, with a live playground in the browser.</span>
+          <span class="urls"><a class="url" href="https://swift-loop.com/">swift-loop.com</a><a class="url" href="https://www.figma.com/community/plugin/1689221124157965155/swift-loop">figma plugin</a></span>
+        </li>
         <li><a href="https://mmichelli.github.io/Murrays-game/">
           <span class="name">murray’s game</span>
           <span class="desc" lang="en">The fishbowl party game — five rounds, English or Norwegian.</span>
@@ -135,9 +146,10 @@
       { name: 'mono',    hue: 220, spread: 0,  sat: 0  },
       { name: 'aurora',  hue: 140, spread: 140, sat: 70 },
     ];
-    const TYPES = ['waves', 'vortices', 'strata'];
+    const TYPES = ['waves', 'vortices', 'strata', 'flock'];
 
-    let G, W, H, dpr, parts = [], t0 = 0, raf;
+    const NB = 7;
+    let G, W, H, dpr, parts = [], groups = [], styles = [], t0 = 0, raf, last = 0;
     // Pointer state: smoothed position, velocity, and how "present" it is (a).
     const M = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, a: 0, ta: 0, r: 170 };
 
@@ -161,7 +173,9 @@
         cores: Array.from({ length: n + 1 }, () => ({ x: rand(), y: rand() * .75, s: rand() < .5 ? -1 : 1, r: .12 + rand() * .22 })),
         rot: rand() * 6.283,
         bias: .6 + rand() * 1.2,
-        spin: rand() < .5 ? -1 : 1
+        spin: rand() < .5 ? -1 : 1,
+        // flock: how far each one sees, and how much it aligns, gathers and keeps its distance
+        R: 36 + rand() * 30, wA: .025 + rand() * .035, wC: .002 + rand() * .003, wS: .5 + rand() * .9, wF: .03 + rand() * .05
       };
     }
 
@@ -205,51 +219,126 @@
     const spawn = p => {
       p.x = rand() * W; p.y = rand() * H;
       p.life = G.life * (.5 + rand());
-      p.h = (rand() - .5) * G.pal.spread; p.l = 48 + rand() * 28;
+      const a = rand() * 6.283; p.vx = Math.cos(a) * G.speed; p.vy = Math.sin(a) * G.speed;
       return p;
     };
 
     function start(seed) {
       G = generate(seed);
-      dpr = Math.min(devicePixelRatio || 1, 2);
+      dpr = 1;   // soft thin lines don't need retina pixels; 1x is a quarter of the GPU work
       W = innerWidth; H = innerHeight;
       cv.width = W * dpr; cv.height = H * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#07080a'; ctx.fillRect(0, 0, W, H);
-      const count = Math.round(Math.min(2600, W * H / 480));
+      const count = G.type === 'flock' ? Math.round(Math.min(600, W * H / 2000)) : Math.round(Math.min(1700, W * H / 760));
       parts = Array.from({ length: count }, () => spawn({}));
+      // A handful of colours, each drawn as one path per frame instead of one stroke per particle.
+      const boostA = G.type === 'flock' ? .25 : .08, boostL = G.type === 'flock' ? 8 : 0;
+      styles = Array.from({ length: NB }, (_, b) =>
+        `hsla(${G.pal.hue + (b / (NB - 1) - .5) * G.pal.spread},${G.pal.sat}%,${50 + ((b * 5) % NB) / NB * 26 + boostL}%,${Math.min(1, G.alpha + boostA)})`);
+      groups = Array.from({ length: NB }, () => []);
+      parts.forEach((p, i) => groups[i % NB].push(p));
+      last = 0;
       const u = new URL(location); u.searchParams.set('seed', seed.toString(36)); history.replaceState(null, '', u);
       cancelAnimationFrame(raf);
-      if (reduce) { for (const p of parts) p.life = 1e9; step(0, 45); }
-      else { step(0, 24); t0 = performance.now(); raf = requestAnimationFrame(frame); }
+      if (reduce) { for (const p of parts) p.life = 1e9; for (let i = 0; i < 60; i++) step(0, 1); }
+      else { for (let i = 0; i < 30; i++) step(0, 1); t0 = performance.now(); raf = requestAnimationFrame(frame); }
     }
 
-    function step(t, steps) {
-      ctx.lineWidth = .8;
-      const { pal, alpha, speed } = G;
-      for (const p of parts) {
-        ctx.strokeStyle = `hsla(${pal.hue + p.h},${pal.sat}%,${p.l}%,${alpha})`;
-        ctx.beginPath(); ctx.moveTo(p.x, p.y);
-        for (let i = 0; i < steps; i++) {
+    // Flocking (boids): no field at all. Each one steers by its neighbours:
+    // align with them, drift toward their centre, and keep a little distance.
+    let head, next, T = 0;
+    function flock(t, k) {
+      T = t * 4; k *= 1.4;
+      const g = G, n = parts.length, R = g.R, R2 = R * R, S2 = R2 * .2;
+      const cols = Math.ceil(W / R) + 1, rows = Math.ceil(H / R) + 1;
+      const vmax = g.speed * 1.5, vmin = g.speed * .7;
+      if (!head || head.length !== cols * rows) head = new Int32Array(cols * rows);
+      if (!next || next.length !== n) next = new Int32Array(n);
+      ctx.lineWidth = 1.2;
+      {
+        head.fill(-1);
+        for (let i = 0; i < n; i++) {
+          const p = parts[i];
+          p.c = Math.min(cols - 1, Math.max(0, p.x / R | 0)) + cols * Math.min(rows - 1, Math.max(0, p.y / R | 0));
+          next[i] = head[p.c]; head[p.c] = i;
+        }
+        for (let i = 0; i < n; i++) {
+          const p = parts[i], cx0 = p.c % cols, cy0 = p.c / cols | 0;
+          let ax = 0, ay = 0, mx = 0, my = 0, sx = 0, sy = 0, cnt = 0;
+          for (let gy = Math.max(0, cy0 - 1); gy <= Math.min(rows - 1, cy0 + 1); gy++)
+            for (let gx = Math.max(0, cx0 - 1); gx <= Math.min(cols - 1, cx0 + 1); gx++)
+              for (let j = head[gx + cols * gy]; j !== -1; j = next[j]) {
+                if (j === i) continue;
+                const q = parts[j], ex = p.x - q.x, ey = p.y - q.y, d2 = ex * ex + ey * ey;
+                if (d2 > R2) continue;
+                ax += q.vx; ay += q.vy; mx += q.x; my += q.y; cnt++;
+                if (d2 < S2) { sx += ex / (d2 + 1); sy += ey / (d2 + 1); }
+              }
+          let vx = p.vx, vy = p.vy;
+          if (cnt) {
+            vx += (ax / cnt - vx) * g.wA + (mx / cnt - p.x) * g.wC + sx * g.wS;
+            vy += (ay / cnt - vy) * g.wA + (my / cnt - p.y) * g.wC + sy * g.wS;
+          }
+          // A little restlessness, and a faint pull from the seeded field, keep the
+          // flock from settling into one straight stream: groups curve, split and merge.
+          const wa = (Math.random() - .5) * .16, co = Math.cos(wa), si = Math.sin(wa);
+          const rx = vx * co - vy * si; vy = vx * si + vy * co; vx = rx;
+          vel(p.x, p.y, T); vx += V[0] * g.wF; vy += V[1] * g.wF;
+          // The pointer is a hawk: the flock scatters from it, harder when it moves.
+          if (M.a > .01) {
+            const ex = p.x - M.x, ey = p.y - M.y, d = Math.hypot(ex, ey) + 1;
+            const k = M.a * Math.exp(-(d * d) / (M.r * M.r * 1.6));
+            vx += ex / d * k * .9 + M.vx * k * .02; vy += ey / d * k * .9 + M.vy * k * .02;
+          }
+          const sp = Math.hypot(vx, vy) || 1, cl = sp > vmax ? vmax / sp : sp < vmin ? vmin / sp : 1;
+          p.nx = vx * cl; p.ny = vy * cl;
+        }
+        for (let b = 0; b < NB; b++) {
+          ctx.strokeStyle = styles[b]; ctx.beginPath();
+          for (const p of groups[b]) {
+            ctx.moveTo(p.x, p.y);
+            p.vx = p.nx; p.vy = p.ny; p.x += p.vx * k; p.y += p.vy * k;
+            ctx.lineTo(p.x, p.y);
+            if (p.x < -8) p.x += W + 16; else if (p.x > W + 8) p.x -= W + 16;   // the sky wraps around
+            if (p.y < -8) p.y += H + 16; else if (p.y > H + 8) p.y -= H + 16;
+          }
+          ctx.stroke();
+        }
+      }
+    }
+
+    // k scales the step to the real frame time, so motion is even at any refresh rate.
+    function step(t, k) {
+      if (G.type === 'flock') return flock(t, k);
+      ctx.lineWidth = 1;
+      const d = G.speed * 1.45 * k;
+      for (let b = 0; b < NB; b++) {
+        ctx.strokeStyle = styles[b]; ctx.beginPath();
+        for (const p of groups[b]) {
+          ctx.moveTo(p.x, p.y);
           vel(p.x, p.y, t);
-          p.x += V[0] * speed; p.y += V[1] * speed;
+          p.x += V[0] * d; p.y += V[1] * d;
           ctx.lineTo(p.x, p.y);
+          if (--p.life < 0 || p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) spawn(p);
         }
         ctx.stroke();
-        if (--p.life < 0 || p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) spawn(p);
       }
     }
 
     function frame(now) {
+      raf = requestAnimationFrame(frame);
+      const dt = now - last;
+      if (last && dt < 15) return;                 // never more than ~60 updates a second
+      const k = last ? Math.min(2, dt / 16.667) : 1; last = now;
       const px = M.x, py = M.y;
       M.x += (M.tx - M.x) * .18; M.y += (M.ty - M.y) * .18;
       M.vx += ((M.x - px) - M.vx) * .2; M.vy += ((M.y - py) - M.vy) * .2;
       M.ta = Math.max(M.ta * .985, M.inside ? .45 : 0);   // settles to a gentle pull while resting
       M.a += (M.ta - M.a) * .1;
-      ctx.fillStyle = `rgba(7,8,10,${G.fade})`;
+      ctx.fillStyle = `rgba(7,8,10,${G.type === 'flock' ? G.fade * 1.7 + .02 : G.fade})`;
       ctx.fillRect(0, 0, W, H);
-      step(now - t0, 2);
-      raf = requestAnimationFrame(frame);
+      step(now - t0, k);
     }
 
     const newSeed = () => (Math.random() * 2 ** 32) >>> 0;
@@ -265,6 +354,11 @@
     document.documentElement.addEventListener('pointerleave', leave);
     addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') leave(); });
     addEventListener('blur', leave);
+
+    // As the list scrolls up over the field, dim the field so the text stays readable.
+    const veil = document.querySelector('.veil');
+    const dim = () => veil.style.setProperty('--dim', Math.min(.8, scrollY / (innerHeight * .45) * .8).toFixed(2));
+    addEventListener('scroll', dim, { passive: true }); dim();
 
     cv.addEventListener('click', () => start(newSeed()));
     addEventListener('keydown', e => { if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) start(newSeed()); });

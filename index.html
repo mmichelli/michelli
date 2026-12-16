@@ -1,75 +1,96 @@
 <!DOCTYPE html>
-<html lang="no">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>michelli.no</title>
-  <meta name="description" content="michelli.no — fra digital kunst til data science. Ny side kommer snart.">
-  <meta name="robots" content="noindex">
+  <meta name="description" content="michelli.no — digital art, data science and side projects. A new generative field on every visit.">
+  <meta property="og:title" content="michelli.no">
+  <meta property="og:description" content="Digital art, data science and side projects. A new generative field on every visit.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://michelli.no/">
+  <meta property="og:image" content="https://michelli.no/og.png">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#07080a">
   <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://michelli.no/">
+  <link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2307080a'/%3E%3Cpath d='M8 44C20 20 30 52 42 28s14-8 14-8' fill='none' stroke='%235ee0b8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
   <style>
+    /* Two typefaces, both served from this site. Bricolage Grotesque is a variable font:
+       its weight and width are part of the generative system (see the script). */
+    @font-face { font-family: "Bricolage"; src: url(fonts/bricolage-grotesque.woff2) format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+    @font-face { font-family: "JB Mono"; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 300 600; font-display: swap; }
     :root {
       --bg: #07080a;
-      --ink: #e9eaee;
-      --muted: #8c929c;
-      --line: #1b1e24;
-      --accent: #5ee0b8;
-      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --ink: #eceef2;
+      --muted: #8d939e;
+      --line: rgba(255, 255, 255, .1);
+      --accent: #5ee0b8;                              /* replaced by the field's own colour on every roll */
+      --sans: "Bricolage", "Helvetica Neue", Helvetica, ui-sans-serif, system-ui, sans-serif;
+      --mono: "JB Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --gutter: clamp(1.25rem, 5vw, 3.5rem);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { background: var(--bg); }
-    body {
-      color: var(--ink);
-      font-family: "Helvetica Neue", Helvetica, Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
-      -webkit-font-smoothing: antialiased;
-      min-height: 100vh;
-    }
+    body { color: var(--ink); font-family: var(--sans); font-optical-sizing: auto; -webkit-font-smoothing: antialiased; min-height: 100vh; }
+    ::selection { background: var(--accent); color: var(--bg); }
+
     canvas#field { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 0; cursor: crosshair; }
     .veil {
-      --dim: 0;
+      --dim: 0;                                       /* raised by the script as the list scrolls over the field */
       position: fixed; inset: 0; z-index: 1; pointer-events: none;
-      background: linear-gradient(180deg, rgba(7,8,10,var(--dim)) 0%, rgba(7,8,10,var(--dim)) 38%, rgba(7,8,10,.82) 62%, rgba(7,8,10,.97) 80%);
+      background:
+        linear-gradient(rgba(7,8,10,var(--dim)), rgba(7,8,10,var(--dim))),
+        linear-gradient(180deg, rgba(7,8,10,0) 42%, rgba(7,8,10,.55) 76%, rgba(7,8,10,.93) 100%);
     }
-    .wrap {
-      position: relative; z-index: 2;
-      max-width: 46rem; margin: 0 auto;
-      padding: 0 clamp(1.5rem, 5vw, 3rem);
-      min-height: 100vh; display: flex; flex-direction: column;
-      pointer-events: none;
-    }
-    .wrap a, .wrap button { pointer-events: auto; }
-    header { padding-top: max(46vh, 18rem); }
-    h1 { font-weight: 500; font-size: clamp(3.5rem, 13vw, 7.5rem); letter-spacing: -.045em; line-height: .9; }
+    .wrap { position: relative; z-index: 2; max-width: 62rem; margin: 0 auto; padding: 0 var(--gutter); min-height: 100vh; display: flex; flex-direction: column; pointer-events: none; }
+    .wrap a { pointer-events: auto; }
 
-    section { margin-top: 3rem; }
-    h2 { font-family: var(--mono); font-weight: 400; font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding-bottom: .8rem; }
-    ul { list-style: none; border-bottom: 1px solid var(--line); }
-    li:not(.multi) > a, li.multi {
-      display: grid; grid-template-columns: 1fr auto; gap: .3rem 1.5rem;
-      padding: 1rem 0; border-top: 1px solid var(--line);
-      color: inherit; text-decoration: none;
+    /* First screen: the field, and the name. The list only peeks in at the bottom edge. */
+    header { min-height: calc(100vh - 4.6rem); min-height: calc(100svh - 4.6rem); display: flex; align-items: flex-end; padding-bottom: clamp(1.25rem, 4vh, 2.75rem); }
+    h1 {
+      font-size: clamp(4.25rem, 18vw, 13rem); line-height: .8; letter-spacing: -.045em; margin-left: -.045em;
+      font-weight: 600; font-variation-settings: "wght" 600, "wdth" 88, "opsz" 96;
+      transition: font-variation-settings 1.6s cubic-bezier(.2, .7, .2, 1);
+      text-shadow: 0 0 2.5rem rgba(7, 8, 10, .55);
     }
-    .name { font-family: var(--mono); font-size: .98rem; transition: color .2s; }
-    .desc { grid-column: 1; font-size: .9rem; line-height: 1.5; color: var(--muted); }
-    .url { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-family: var(--mono); font-size: .75rem; color: var(--muted); white-space: nowrap; transition: color .2s; }
-    .url::after { content: " \2197"; color: var(--accent); }
-    li.multi .name { color: inherit; text-decoration: none; justify-self: start; }
-    li.multi .urls { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: .45rem; }
-    li.multi .url { text-decoration: none; }
-    li.multi a:hover, li.multi a:focus-visible { color: var(--accent); outline: none; }
-    li a:hover .name, li a:focus-visible .name { color: var(--accent); }
-    li a:hover .url { color: var(--ink); }
-    li a:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
-    @media (max-width: 34rem) {
-      li:not(.multi) > a, li.multi { grid-template-columns: 1fr; }
-      li.multi .urls { grid-column: 1; grid-row: auto; flex-direction: row; gap: 1.25rem; margin-top: .3rem; }
-      .url { grid-column: 1; grid-row: auto; margin-top: .3rem; }
+
+    h2 { font: 400 .7rem/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); padding: 1.1rem 0; }
+    ol { list-style: none; counter-reset: n; border-bottom: 1px solid var(--line); }
+    li {
+      counter-increment: n; position: relative;
+      display: grid; grid-template-columns: 2.75rem 1fr auto; gap: .4rem 1.5rem; align-items: baseline;
+      padding: 1.4rem .9rem; margin: 0 -.9rem; border-top: 1px solid var(--line);
+      transition: background-color .25s;
     }
-    footer { margin-top: auto; padding: 4rem 0 2.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem; font-family: var(--mono); font-size: .75rem; color: var(--muted); }
-    footer a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
-    footer a:hover { color: var(--accent); border-color: currentColor; }
+    li::before { content: counter(n, decimal-leading-zero); font: 400 .72rem var(--mono); color: var(--muted); transition: color .25s; }
+    .name {
+      font-size: clamp(1.4rem, 2.7vw, 1.85rem); font-weight: 500; letter-spacing: -.02em; line-height: 1.1;
+      font-variation-settings: "wdth" 88; color: inherit; text-decoration: none; transition: color .25s;
+    }
+    .name::after { content: ""; position: absolute; inset: 0; }          /* the whole row is the link */
+    .desc { grid-column: 2; max-width: 36rem; font-size: 1rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+    .links { grid-column: 3; grid-row: 1 / span 2; align-self: center; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; }
+    .links a { font: 400 .74rem var(--mono); color: var(--muted); text-decoration: none; white-space: nowrap; transition: color .25s; }
+    .links a::after { content: "\2197"; display: inline-block; margin-left: .55em; color: var(--accent); transition: transform .25s; }
+    li:hover, li:focus-within { background-color: rgba(255, 255, 255, .04); }
+    li:hover .name, li:focus-within .name { color: var(--accent); }
+    li:hover::before { color: var(--ink); }
+    li:hover .links a:only-child, .links a:hover { color: var(--ink); }
+    li:hover .links a:only-child::after, .links a:hover::after { transform: translate(2px, -2px); }
+    a:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
+    @media (max-width: 40rem) {
+      li { grid-template-columns: 2rem 1fr; padding: 1.2rem .9rem; }
+      .links { grid-column: 2; grid-row: auto; flex-direction: row; gap: 1.25rem; margin-top: .35rem; }
+    }
+
+    footer { margin-top: auto; padding: 4.5rem 0 2.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem 2rem; font: 400 .74rem var(--mono); color: var(--muted); }
+    footer nav { display: flex; gap: 1.5rem; }
+    footer a { color: inherit; text-decoration: none; transition: color .25s; }
+    footer a:hover { color: var(--accent); }
+    @media (prefers-reduced-motion: reduce) { h1, li, .name, .links a, .links a::after { transition: none; } }
   </style>
 </head>
 <body>
@@ -78,51 +99,58 @@
 
   <div class="wrap">
     <header>
-      <h1>michelli</h1>
+      <h1 id="mark">michelli</h1>
     </header>
 
     <section aria-labelledby="proj">
-      <h2 id="proj">Små prosjekter · <span lang="en">Side projects</span></h2>
-      <ul>
-        <li><a href="https://dropchat.michelli.no/">
-          <span class="name">dropchat</span>
-          <span class="desc" lang="en">Throwaway rooms for chat, big file transfers, calls and screen sharing — browser to browser.</span>
-          <span class="url">dropchat.michelli.no</span></a></li>
-        <li><a href="https://github.com/mmichelli/elg">
-          <span class="name">elg</span>
-          <span class="desc" lang="en">A local-first meeting-notes app for Mac, Windows and Linux — transcript and notes written on your own computer.</span>
-          <span class="url">github.com/elg</span></a></li>
-        <li class="multi">
-          <a class="name" href="https://swift-loop.com/">swift loop</a>
-          <span class="desc" lang="en">Turn one shape into a hundred — a Figma plugin for looping shapes, with a live playground in the browser.</span>
-          <span class="urls"><a class="url" href="https://swift-loop.com/">swift-loop.com</a><a class="url" href="https://www.figma.com/community/plugin/1689221124157965155/swift-loop">figma plugin</a></span>
+      <h2 id="proj">Projects</h2>
+      <ol>
+        <li>
+          <a class="name" href="https://dropchat.michelli.no/">Dropchat</a>
+          <p class="desc">Throwaway rooms for chat, big file transfers, calls and screen sharing — browser to browser.</p>
+          <span class="links"><a href="https://dropchat.michelli.no/" tabindex="-1">dropchat.michelli.no</a></span>
         </li>
-        <li><a href="https://murrays-game.michelli.no/">
-          <span class="name">murray’s game</span>
-          <span class="desc" lang="en">The fishbowl party game — five rounds, English or Norwegian.</span>
-          <span class="url">murrays-game.michelli.no</span></a></li>
-        <li><a href="https://mmichelli.github.io/sol-structures/">
-          <span class="name">sol structures</span>
-          <span class="desc" lang="en">Generative drawings after Sol LeWitt, each a short written instruction executed in the browser.</span>
-          <span class="url">github.io/sol-structures</span></a></li>
-        <li><a href="https://mmichelli.github.io/sol-0.1/">
-          <span class="name">sol 0.1</span>
-          <span class="desc" lang="en">Sol LeWitt wall drawings in p5.js, some perturbed by Oblique Strategies.</span>
-          <span class="url">github.io/sol-0.1</span></a></li>
-        <li><a href="https://mmichelli.github.io/High-Carb-Sports-Drinks/">
-          <span class="name">marathon fuel</span>
-          <span class="desc" lang="en">A pantry sports drink calculator for 42.195 km.</span>
-          <span class="url">github.io/High-Carb-Sports-Drinks</span></a></li>
-        <li><a href="https://deungesforbund.michelli.no/">
-          <span class="name">de unges forbund</span>
-          <span class="desc" lang="en">An online staging of Henrik Ibsen’s “De unges Forbund” (1869).</span>
-          <span class="url">deungesforbund.michelli.no</span></a></li>
-      </ul>
+        <li>
+          <a class="name" href="https://github.com/mmichelli/elg">Elg</a>
+          <p class="desc">A local-first meeting-notes app for Mac, Windows and Linux — transcript and notes written on your own computer.</p>
+          <span class="links"><a href="https://github.com/mmichelli/elg" tabindex="-1">github.com/elg</a></span>
+        </li>
+        <li>
+          <a class="name" href="https://swift-loop.com/">Swift Loop</a>
+          <p class="desc">Turn one shape into a hundred — a Figma plugin for looping shapes, with a live playground in the browser.</p>
+          <span class="links"><a href="https://swift-loop.com/" tabindex="-1">swift-loop.com</a><a href="https://www.figma.com/community/plugin/1689221124157965155/swift-loop">figma plugin</a></span>
+        </li>
+        <li>
+          <a class="name" href="https://murrays-game.michelli.no/">Murray’s Game</a>
+          <p class="desc">The fishbowl party game — five rounds, English or Norwegian.</p>
+          <span class="links"><a href="https://murrays-game.michelli.no/" tabindex="-1">murrays-game.michelli.no</a></span>
+        </li>
+        <li>
+          <a class="name" href="https://mmichelli.github.io/sol-structures/">Sol Structures</a>
+          <p class="desc">Generative drawings after Sol LeWitt, each a short written instruction executed in the browser.</p>
+          <span class="links"><a href="https://mmichelli.github.io/sol-structures/" tabindex="-1">github.io/sol-structures</a></span>
+        </li>
+        <li>
+          <a class="name" href="https://mmichelli.github.io/sol-0.1/">Sol 0.1</a>
+          <p class="desc">Sol LeWitt wall drawings in p5.js, some perturbed by Oblique Strategies.</p>
+          <span class="links"><a href="https://mmichelli.github.io/sol-0.1/" tabindex="-1">github.io/sol-0.1</a></span>
+        </li>
+        <li>
+          <a class="name" href="https://mmichelli.github.io/High-Carb-Sports-Drinks/">Marathon Fuel</a>
+          <p class="desc">A pantry sports drink calculator for 42.195 km.</p>
+          <span class="links"><a href="https://mmichelli.github.io/High-Carb-Sports-Drinks/" tabindex="-1">github.io/High-Carb-Sports-Drinks</a></span>
+        </li>
+        <li>
+          <a class="name" href="https://deungesforbund.michelli.no/">De unges Forbund</a>
+          <p class="desc">An online staging of Henrik Ibsen’s “De unges Forbund” (1869).</p>
+          <span class="links"><a href="https://deungesforbund.michelli.no/" tabindex="-1">deungesforbund.michelli.no</a></span>
+        </li>
+      </ol>
     </section>
 
     <footer>
       <span>&copy; <span id="y">2026</span> michelli.no</span>
-      <span><a href="https://github.com/mmichelli">GitHub</a> · <a href="https://x.com/__mario__">X</a> · <a href="https://www.linkedin.com/in/mario-michelli/">LinkedIn</a> · <a href="https://www.instagram.com/mmichelli/">Instagram</a></span>
+      <nav aria-label="Elsewhere"><a href="https://github.com/mmichelli">GitHub</a><a href="https://x.com/__mario__">X</a><a href="https://www.linkedin.com/in/mario-michelli/">LinkedIn</a><a href="https://www.instagram.com/mmichelli/">Instagram</a></nav>
     </footer>
   </div>
 
@@ -315,6 +343,11 @@
 
     function start(seed) {
       G = generate(seed); C = CFG[G.type];
+      // The page takes its accent from the field, and the wordmark takes a new weight and
+      // width from the same seed: the identity is a system, not a fixed logo.
+      const hsh = Math.imul((seed ^ 0x51ED27) >>> 0, 0x9E3779B1) >>> 0;
+      document.documentElement.style.setProperty('--accent', G.type === 'plankton' ? 'hsl(190 90% 68%)' : `hsl(${G.pal.hue} ${G.pal.sat ? Math.min(88, G.pal.sat + 12) : 8}% 71%)`);
+      document.getElementById('mark').style.fontVariationSettings = `"wght" ${230 + hsh % 540}, "wdth" ${75 + (hsh >>> 12) % 26}, "opsz" 96`;
       dpr = 1;   // soft thin lines don't need retina pixels; 1x is a quarter of the GPU work
       W = innerWidth; H = innerHeight;
       cv.width = W * dpr; cv.height = H * dpr;
@@ -828,7 +861,7 @@
 
     // As the list scrolls up over the field, dim the field so the text stays readable.
     const veil = document.querySelector('.veil');
-    const dim = () => veil.style.setProperty('--dim', Math.min(.8, scrollY / (innerHeight * .45) * .8).toFixed(2));
+    const dim = () => veil.style.setProperty('--dim', Math.min(.84, scrollY / (innerHeight * .5) * .84).toFixed(2));
     addEventListener('scroll', dim, { passive: true }); dim();
 
     cv.addEventListener('click', () => start(newSeed()));

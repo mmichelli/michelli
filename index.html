@@ -41,14 +41,6 @@
     .wrap a, .wrap button { pointer-events: auto; }
     header { padding-top: max(46vh, 18rem); }
     h1 { font-weight: 500; font-size: clamp(3.5rem, 13vw, 7.5rem); letter-spacing: -.045em; line-height: .9; }
-    .meta { margin-top: 1.1rem; font-family: var(--mono); font-size: .8rem; line-height: 1.8; color: var(--muted); }
-    .meta b { color: var(--accent); font-weight: 400; }
-    .meta button {
-      font: inherit; color: var(--accent); background: none; cursor: pointer;
-      border: 1px solid #23413a; border-radius: 99px; padding: .05rem .6rem; margin-left: .35rem;
-    }
-    .meta button:hover, .meta button:focus-visible { background: #0f1e1a; outline: none; }
-    .status { margin-top: .9rem; font-size: .95rem; opacity: .85; }
 
     section { margin-top: 3rem; }
     h2 { font-family: var(--mono); font-weight: 400; font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding-bottom: .8rem; }
@@ -81,12 +73,6 @@
   <div class="wrap">
     <header>
       <h1>michelli</h1>
-      <p class="meta">
-        field <b id="seed">—</b> · <span id="desc">—</span>
-        <button id="reroll" type="button" title="Generate a new field (or click the field, or press R)">↻ new field</button><br>
-        <span lang="en">from digital art to data science</span>
-      </p>
-      <p class="status">Ny side kommer snart · <span lang="en">New site coming soon</span></p>
     </header>
 
     <section aria-labelledby="proj">
@@ -132,7 +118,6 @@
     const cv = document.getElementById('field');
     const ctx = cv.getContext('2d');
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const $seed = document.getElementById('seed'), $desc = document.getElementById('desc');
 
     // Seeded PRNG (mulberry32). Every visit gets a new seed; ?seed=… replays one.
     let rs = 1;
@@ -233,8 +218,6 @@
       ctx.fillStyle = '#07080a'; ctx.fillRect(0, 0, W, H);
       const count = Math.round(Math.min(2600, W * H / 480));
       parts = Array.from({ length: count }, () => spawn({}));
-      $seed.textContent = '#' + seed.toString(36);
-      $desc.textContent = `${G.type} · ${G.pal.name} · ${count.toLocaleString('en').replace(',', ' ')} particles`;
       const u = new URL(location); u.searchParams.set('seed', seed.toString(36)); history.replaceState(null, '', u);
       cancelAnimationFrame(raf);
       if (reduce) { for (const p of parts) p.life = 1e9; step(0, 45); }
@@ -283,7 +266,6 @@
     addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') leave(); });
     addEventListener('blur', leave);
 
-    document.getElementById('reroll').addEventListener('click', () => start(newSeed()));
     cv.addEventListener('click', () => start(newSeed()));
     addEventListener('keydown', e => { if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) start(newSeed()); });
     let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => start(G.seed), 250); });

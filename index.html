@@ -153,6 +153,8 @@
     const TYPES = ['waves', 'vortices', 'strata'];
 
     let G, W, H, dpr, parts = [], t0 = 0, raf;
+    // Pointer state: smoothed position, velocity, and how "present" it is (a).
+    const M = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, a: 0, ta: 0, r: 170 };
 
     function generate(seed) {
       // Mix the seed so neighbouring seeds give unrelated fields.
@@ -173,7 +175,8 @@
         })),
         cores: Array.from({ length: n + 1 }, () => ({ x: rand(), y: rand() * .75, s: rand() < .5 ? -1 : 1, r: .12 + rand() * .22 })),
         rot: rand() * 6.283,
-        bias: .6 + rand() * 1.2
+        bias: .6 + rand() * 1.2,
+        spin: rand() < .5 ? -1 : 1
       };
     }
 
@@ -198,8 +201,20 @@
       } else if (g.type === 'strata') {              // a prevailing wind, bent by the waves
         dx += -Math.sin(g.rot) * g.bias * 2; dy += Math.cos(g.rot) * g.bias * 2;
       }
-      const vx = dy, vy = -dx, len = Math.hypot(vx, vy) || 1;
-      V[0] = vx / len; V[1] = vy / len;
+      let vx = dy, vy = -dx, boost = 1;
+      // The pointer is part of the field: it swirls the flow around itself,
+      // pushes it outward, and drags it along the direction it moves in.
+      if (M.a > .01) {
+        const ex = x - M.x, ey = y - M.y, k = M.a * Math.exp(-(ex * ex + ey * ey) / (M.r * M.r));
+        if (k > .002) {
+          const base = Math.hypot(vx, vy) + .5;
+          vx += k * base * (-ey / M.r * 5 * g.spin + ex / M.r * 2.5) + k * M.vx * .35;
+          vy += k * base * ( ex / M.r * 5 * g.spin + ey / M.r * 2.5) + k * M.vy * .35;
+          boost = 1 + k * 1.4;
+        }
+      }
+      const len = Math.hypot(vx, vy) || 1;
+      V[0] = vx / len * boost; V[1] = vy / len * boost;
     }
 
     const spawn = p => {
@@ -243,6 +258,11 @@
     }
 
     function frame(now) {
+      const px = M.x, py = M.y;
+      M.x += (M.tx - M.x) * .18; M.y += (M.ty - M.y) * .18;
+      M.vx += ((M.x - px) - M.vx) * .2; M.vy += ((M.y - py) - M.vy) * .2;
+      M.ta = Math.max(M.ta * .985, M.inside ? .45 : 0);   // settles to a gentle pull while resting
+      M.a += (M.ta - M.a) * .1;
       ctx.fillStyle = `rgba(7,8,10,${G.fade})`;
       ctx.fillRect(0, 0, W, H);
       step(now - t0, 2);
@@ -252,6 +272,16 @@
     const newSeed = () => (Math.random() * 2 ** 32) >>> 0;
     const fromUrl = new URLSearchParams(location.search).get('seed');
     start(fromUrl ? parseInt(fromUrl, 36) >>> 0 : newSeed());
+
+    addEventListener('pointermove', e => {
+      if (!M.inside) { M.x = e.clientX; M.y = e.clientY; }
+      M.tx = e.clientX; M.ty = e.clientY; M.inside = true; M.ta = 1;
+      M.r = Math.max(120, Math.min(W, H) * .2);
+    }, { passive: true });
+    const leave = () => { M.inside = false; };
+    document.documentElement.addEventListener('pointerleave', leave);
+    addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') leave(); });
+    addEventListener('blur', leave);
 
     document.getElementById('reroll').addEventListener('click', () => start(newSeed()));
     cv.addEventListener('click', () => start(newSeed()));

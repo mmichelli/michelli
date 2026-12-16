@@ -152,7 +152,7 @@
     ];
     // Three flow fields, four kinds of flocking, and four other small worlds.
     const TYPES = ['waves', 'vortices', 'strata', 'flock', 'hunt', 'school', 'swarm', 'slime', 'fireflies', 'attractor', 'orbits',
-      'life', 'ants', 'chladni', 'coral', 'spirals', 'filings'];
+      'life', 'ants', 'chladni', 'coral', 'spirals', 'filings', 'plankton', 'ripples'];
     const FIELD = { max: 1700, per: 760, lw: 1, fm: 1, fa: 0, ab: .08, lb: 0 };
     // max / per: how many particles; lw: line width; fm, fa: how fast trails fade; ab, lb: brightness
     const CFG = {
@@ -167,6 +167,8 @@
       life:      { max: 700,  per: 1800, lw: 3.2, fm: 1,   fa: .14,  ab: .4,  lb: 14 },
       chladni:   { max: 3000, per: 430,  lw: 1,   fm: 1,   fa: .14,  ab: .4,  lb: 16 },
       filings:   { max: 0,    per: 1,    lw: 1.2, fm: 1,   fa: .3,   ab: .35, lb: 12 },
+      plankton:  { max: 2600, per: 480,  lw: 1,   fm: 0,   fa: .13,  ab: 0,   lb: 0 },
+      ripples:   { max: 0, per: 1, lb: 0, ab: 0, nofade: true },
       ants:      { max: 0, per: 1, lb: 0, ab: 0, nofade: true },      // these three paint cells, not particles
       coral:     { max: 0, per: 1, lb: 0, ab: 0, nofade: true },
       spirals:   { max: 0, per: 1, lb: 0, ab: 0, nofade: true },
@@ -250,6 +252,7 @@
         g.sgn = rand() < .5 ? -1 : 1; g.hold = 7000 + rand() * 5000;
       }
       if (type === 'coral') { const fk = pick([[.035, .06], [.0367, .0649], [.03, .062], [.039, .058], [.055, .062], [.029, .057]]); g.F = fk[0]; g.K = fk[1]; g.blobs = Array.from({ length: 26 }, () => [rand(), rand() * .8, rand()]); }
+      if (type === 'plankton' || type === 'ripples') Object.assign(g, { gf1: (.15 + rand() * .2) / 1000, gf2: (.2 + rand() * .25) / 1000, gph: rand() * 6.283, rain: .008 + rand() * .03 });
       if (type === 'spirals') g.N = 8 + Math.floor(rand() * 7);
       if (type === 'filings') g.poles = Array.from({ length: 2 + Math.floor(rand() * 4) }, (_, i) => ({
         x: .1 + rand() * .8, y: .05 + rand() * .6, q: i % 2 ? -1 : 1, ax: .05 + rand() * .15, ay: .04 + rand() * .12,
@@ -680,7 +683,74 @@
       }
     }
 
+    // What is stirring the water: the pointer while it moves, otherwise an unseen swimmer
+    // wandering about, so the water is never completely still.
+    const SRC = { x: 0, y: 0, vx: 0, vy: 0, gx: null, gy: 0 };
+    function stir(t) {
+      const g = G, gx = (.5 + Math.sin(t * g.gf1 + g.gph) * .4) * W, gy = (.32 + Math.sin(t * g.gf2) * .24) * H;
+      const gvx = SRC.gx === null ? 0 : gx - SRC.gx, gvy = SRC.gx === null ? 0 : gy - SRC.gy; SRC.gx = gx; SRC.gy = gy;
+      if (M.a > .5) { SRC.x = M.x; SRC.y = M.y; SRC.vx = M.vx; SRC.vy = M.vy; }
+      else { SRC.x = gx; SRC.y = gy; SRC.vx = gvx * 1.6; SRC.vy = gvy * 1.6; }
+      return Math.hypot(SRC.vx, SRC.vy);
+    }
+
+    // Plankton: the water is full of it, dark until something moves. Whatever is pushed
+    // lights up, drifts on in the wake, and slowly goes out again.
+    const LV = [[], [], [], [], []];
+    function plankton(t, k) {
+      const raw = stir(t), sp = Math.min(raw, 7), sc = raw > 7 ? 7 / raw : 1, svx = SRC.vx * sc, svy = SRC.vy * sc,
+        r2 = M.r * M.r * .7, push = .035 * k, damp = Math.pow(.94, k), dim = Math.pow(.982, k);
+      for (const l of LV) l.length = 0;
+      for (const p of parts) {
+        const ex = p.x - SRC.x, ey = p.y - SRC.y, f = Math.exp(-(ex * ex + ey * ey) / r2);
+        if (f > .01 && sp > .05) {
+          // dragged along, and curled to the side, like water closing behind a hand
+          const side = (ex * svy - ey * svx) > 0 ? 1 : -1;
+          p.vx += (svx + side * svy * .6) * f * push; p.vy += (svy - side * svx * .6) * f * push;
+          p.e += sp * f * .05 * k;
+        }
+        vel(p.x, p.y, t);
+        p.e = Math.min(1, (p.e + Math.hypot(p.vx, p.vy) * .02 * k) * dim);
+        if (Math.random() < .0003) p.e = Math.max(p.e, .5);          // a stray twinkle now and then
+        p.vx *= damp; p.vy *= damp;
+        p.x += (p.vx + V[0] * .12) * k; p.y += (p.vy + V[1] * .12) * k; wrap(p);
+        if (p.e > .04) LV[Math.min(4, p.e * 5 | 0)].push(p.x, p.y);
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      for (let L = 0; L < 5; L++) {
+        const a = LV[L], sz = 1.3 + L * .6;
+        ctx.fillStyle = `hsla(${186 + L * 4},95%,${42 + L * 9}%,${.22 + L * .19})`; ctx.beginPath();
+        for (let i = 0; i < a.length; i += 2) ctx.rect(a[i] - sz / 2, a[i + 1] - sz / 2, sz, sz);
+        ctx.fill();
+        if (L > 2) { ctx.fillStyle = 'hsla(190,95%,60%,.07)'; ctx.beginPath(); for (let i = 0; i < a.length; i += 2) { ctx.moveTo(a[i] + 4.5, a[i + 1]); ctx.arc(a[i], a[i + 1], 4.5, 0, 6.283); } ctx.fill(); }
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    // Ripples: a water surface. Moving through it sends out rings; now and then a drop falls.
+    function ripples(t, k) {
+      const sp = stir(t);
+      if (sp > .3) {
+        const cx = (SRC.x / cs | 0) + pad, cy = (SRC.y / cs | 0) + pad, a = Math.min(sp, 14) * .1;
+        for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) if (x > 0 && y > 0 && x < cw - 1 && y < ch - 1) A1[x + cw * y] += a;
+      }
+      if (Math.random() < G.rain) { const x = 2 + Math.random() * (cw - 4) | 0, y = 2 + Math.random() * (ch - 4) | 0; A1[x + cw * y] += 2.5; }
+      for (let y = 1; y < ch - 1; y++) for (let i = y * cw + 1, e = i + cw - 2; i < e; i++)
+        A2[i] = ((A1[i - 1] + A1[i + 1] + A1[i - cw] + A1[i + cw]) * .5 - A2[i]) * .986;
+      const s = A1; A1 = A2; A2 = s;
+      for (let y = 1; y < ch - 1; y++) for (let i = y * cw + 1, e = i + cw - 2; i < e; i++) {   // shade by slope, like light on water
+        const v = 128 + (A1[i] * 2 - A1[i - 1] - A1[i - cw]) * 260 | 0; px32[i] = lut[v < 0 ? 0 : v > 255 ? 255 : v];
+      }
+      blit();
+    }
+
     const INIT = {
+      plankton() { SRC.gx = null; for (const p of parts) { p.e = 0; p.vx = p.vy = 0; } },
+      ripples() {
+        SRC.gx = null; gridInit(45000, 2); A1 = new Float32Array(cw * ch); A2 = new Float32Array(cw * ch);
+        makeLut(256, t => .03 + Math.pow(Math.abs(t - .5) * 2, 1.4) * (t > .5 ? .5 : .12));
+        px32.fill(lut[128]);
+      },
       life() { groups = Array.from({ length: NB }, () => []); parts.forEach((p, i) => { p.sp = i % G.K; p.vx = p.vy = 0; groups[p.sp].push(p); }); },
       filings() {
         const sp = 22; G.pts = Array.from({ length: NB }, () => []);
@@ -706,7 +776,7 @@
       },
     };
 
-    const STEP = { flock: agents, hunt: agents, school: agents, swarm: agents, slime, fireflies, attractor, orbits, life, chladni, filings, coral, spirals, ants };
+    const STEP = { flock: agents, hunt: agents, school: agents, swarm: agents, slime, fireflies, attractor, orbits, life, chladni, filings, coral, spirals, ants, plankton, ripples };
 
     // k scales the step to the real frame time, so motion is even at any refresh rate.
     function step(t, k) {

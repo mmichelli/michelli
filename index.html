@@ -34,6 +34,7 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { background: var(--bg); }
+    html, body { overflow-x: clip; }
     body { color: var(--ink); font-family: var(--sans); font-optical-sizing: auto; -webkit-font-smoothing: antialiased; min-height: 100vh; }
     ::selection { background: var(--accent); color: var(--bg); }
 
@@ -49,13 +50,16 @@
     .wrap a { pointer-events: auto; }
 
     /* First screen: the field, and the name. The list only peeks in at the bottom edge. */
-    header { min-height: calc(100vh - 4.6rem); min-height: calc(100svh - 4.6rem); display: flex; align-items: flex-end; padding-bottom: clamp(1.25rem, 4vh, 2.75rem); }
+    header { position: relative; min-height: calc(100vh - 4.6rem); min-height: calc(100svh - 4.6rem); display: flex; align-items: flex-end; padding-bottom: clamp(1.25rem, 4vh, 2.75rem); }
     h1 {
+      position: relative;
       font-size: clamp(4.25rem, 18vw, 13rem); line-height: .8; letter-spacing: -.045em; margin-left: -.045em;
       font-weight: 600; font-variation-settings: "wght" 600, "wdth" 88, "opsz" 96;
       transition: font-variation-settings 1.6s cubic-bezier(.2, .7, .2, 1);
       text-shadow: 0 0 2.5rem rgba(7, 8, 10, .55);
     }
+    h1 span { display: inline-block; transform-origin: 50% 85%; will-change: transform; }
+    #markfx { position: absolute; display: none; pointer-events: none; }
 
     h2 { font: 400 .7rem/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); padding: 1.1rem 0; }
     ol { list-style: none; counter-reset: n; border-bottom: 1px solid var(--line); }
@@ -100,6 +104,7 @@
   <div class="wrap">
     <header>
       <h1 id="mark">michelli</h1>
+      <canvas id="markfx" aria-hidden="true"></canvas>
     </header>
 
     <section aria-labelledby="proj">
@@ -204,6 +209,7 @@
     };
 
     const NB = 7;
+    let ACC = '#5ee0b8';
     let G, C, W, H, dpr, parts = [], groups = [], styles = [], t0 = 0, raf, last = 0;
     // Pointer state: smoothed position, velocity, and how "present" it is (a).
     const M = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, a: 0, ta: 0, r: 170 };
@@ -346,8 +352,9 @@
       // The page takes its accent from the field, and the wordmark takes a new weight and
       // width from the same seed: the identity is a system, not a fixed logo.
       const hsh = Math.imul((seed ^ 0x51ED27) >>> 0, 0x9E3779B1) >>> 0;
-      document.documentElement.style.setProperty('--accent', G.type === 'plankton' ? 'hsl(190 90% 68%)' : `hsl(${G.pal.hue} ${G.pal.sat ? Math.min(88, G.pal.sat + 12) : 8}% 71%)`);
-      document.getElementById('mark').style.fontVariationSettings = `"wght" ${230 + hsh % 540}, "wdth" ${75 + (hsh >>> 12) % 26}, "opsz" 96`;
+      ACC = G.type === 'plankton' ? 'hsl(190 90% 68%)' : `hsl(${G.pal.hue} ${G.pal.sat ? Math.min(88, G.pal.sat + 12) : 8}% 71%)`;
+      document.documentElement.style.setProperty('--accent', ACC);
+      setMark(hsh);
       dpr = 1;   // soft thin lines don't need retina pixels; 1x is a quarter of the GPU work
       W = innerWidth; H = innerHeight;
       cv.width = W * dpr; cv.height = H * dpr;
@@ -841,6 +848,116 @@
       M.a += (M.ta - M.a) * .1;
       if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`; ctx.fillRect(0, 0, W, H); }
       step(now - t0, k);
+      markTick();
+    }
+
+    // --- The wordmark is interactive, and how it behaves is rolled along with the field. ---
+    // flex: letters swell or thin out near the pointer. jelly: letters are pushed about and
+    // spring back. scatter: the name is made of pixels that fly apart and reassemble.
+    // dance: letters bob and take colour near the pointer. taffy: letters stretch and lean towards it.
+    const mark = document.getElementById('mark'), fx = document.getElementById('markfx'), fxc = fx.getContext('2d');
+    const TXT = mark.textContent;
+    mark.setAttribute('aria-label', TXT);
+    mark.innerHTML = [...TXT].map(c => `<span aria-hidden="true">${c}</span>`).join('');
+    const letters = [...mark.children].map(el => ({ el, x: 0, y: 0, vx: 0, vy: 0, r: 0, w: 0, last: -1 }));
+    let MK = { mode: 'none' }, dots = [], awake = 0;
+
+    function setMark(h) {
+      const W0 = 230 + h % 540, D0 = 75 + (h >>> 12) % 26;
+      const mode = reduce ? 'none' : ['flex', 'jelly', 'scatter', 'dance', 'taffy'][(h >>> 20) % 5];
+      MK = { mode, W0, D0, wave: -2, id: h };
+      mark.style.cssText = ''; fx.style.display = 'none'; dots = [];
+      for (const l of letters) { l.el.style.cssText = ''; l.x = l.y = l.vx = l.vy = l.r = l.w = 0; l.last = -1; }
+      if (mode === 'scatter') {
+        // Canvas text can't take arbitrary variable-font widths, so this mode snaps to the nearest named width.
+        MK.st = D0 < 81 ? ['condensed', 75] : D0 < 94 ? ['semi-condensed', 87.5] : ['normal', 100];
+        mark.style.fontVariationSettings = 'normal'; mark.style.fontWeight = W0; mark.style.fontStretch = MK.st[1] + '%';
+        mark.style.transition = 'none';
+        document.fonts.ready.then(() => { if (MK.id === h) buildDots(); });
+      } else {
+        mark.style.fontVariationSettings = `"wght" ${W0}, "wdth" ${D0}, "opsz" 96`;
+        if (mode === 'jelly') for (const l of letters) l.y = -120 - Math.random() * 260;   // letters drop in
+      }
+    }
+
+    function buildDots() {
+      const r = mark.getBoundingClientRect(), st = getComputedStyle(mark), fs = parseFloat(st.fontSize), P = Math.round(fs * .9);
+      const w = Math.ceil(r.width), h = Math.ceil(r.height), o = document.createElement('canvas'), c = o.getContext('2d', { willReadFrequently: true });
+      o.width = w + 40; o.height = h + 80;
+      c.font = `${MK.W0} ${fs}px Bricolage`;
+      if ('fontStretch' in c) c.fontStretch = MK.st[0];
+      if ('letterSpacing' in c) c.letterSpacing = st.letterSpacing;
+      const m = c.measureText(TXT), asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+      c.fillStyle = '#fff'; c.fillText(TXT, 20, 40 + (h - (asc + desc)) / 2 + asc);
+      const d = c.getImageData(0, 0, o.width, o.height).data, cell = Math.max(2, Math.round(fs / 62));
+      dots = [];
+      for (let y = 0; y < o.height; y += cell) for (let x = 0; x < o.width; x += cell)
+        if (d[(y * o.width + x) * 4 + 3] > 110) {
+          const hx = x - 20 + P, hy = y - 40 + P;
+          dots.push({ hx, hy, x: hx + (Math.random() - .5) * w * .8, y: hy + (Math.random() - .5) * h * 3, vx: 0, vy: 0 });   // fly in from all over
+        }
+      MK.cell = cell; MK.P = P;
+      fx.width = w + P * 2; fx.height = h + P * 2;
+      fx.style.cssText = `display:block;left:${mark.offsetLeft - P}px;top:${mark.offsetTop - P}px;width:${fx.width}px;height:${fx.height}px`;
+      mark.style.color = 'transparent'; mark.style.textShadow = 'none'; awake = 240;
+    }
+
+    function markTick() {
+      const m = MK; if (m.mode === 'none') return;
+      const r = mark.getBoundingClientRect(); if (r.bottom < -150 || r.top > innerHeight + 150) return;
+      const px = M.tx, py = M.ty, on = M.inside, fs = r.height / .8;
+      if (m.mode === 'scatter') {
+        if (!dots.length) return;
+        const lx = px - r.left + m.P, ly = py - r.top + m.P, R = fs * .5, R2 = R * R;
+        const near = on && lx > -R && ly > -R && lx < fx.width + R && ly < fx.height + R;
+        if (near) awake = 100;
+        if (awake <= 0) return;                       // settled and nobody near: leave the last frame up
+        awake--;
+        const s = m.cell - (m.cell > 2 ? 1 : .4), far = [];
+        fxc.clearRect(0, 0, fx.width, fx.height); fxc.fillStyle = '#eceef2'; fxc.beginPath();
+        for (const d of dots) {
+          if (near) {
+            const ex = d.x - lx, ey = d.y - ly, d2 = ex * ex + ey * ey;
+            if (d2 < R2) { const dist = Math.sqrt(d2) + .01, f = 1 - dist / R; d.vx += ex / dist * f * 5 + M.vx * f * .25; d.vy += ey / dist * f * 5 + M.vy * f * .25; }
+          }
+          d.vx = (d.vx + (d.hx - d.x) * .05) * .86; d.vy = (d.vy + (d.hy - d.y) * .05) * .86; d.x += d.vx; d.y += d.vy;
+          if (Math.abs(d.x - d.hx) + Math.abs(d.y - d.hy) > 6) far.push(d.x, d.y); else fxc.rect(d.x, d.y, s, s);
+        }
+        fxc.fill();
+        fxc.fillStyle = ACC; fxc.beginPath();         // pixels that are out of place take the field's colour
+        for (let i = 0; i < far.length; i += 2) fxc.rect(far[i], far[i + 1], s, s);
+        fxc.fill();
+        return;
+      }
+      const R = fs * .75, T = performance.now() / 1000;
+      m.wave += .12; if (m.wave > 80) m.wave = -2;    // every so often a ripple runs through the name on its own
+      for (let i = 0; i < letters.length; i++) {
+        const l = letters[i], el = l.el, dx = r.left + el.offsetLeft + el.offsetWidth / 2 - px, dy = r.top + r.height * .55 - py, d = Math.hypot(dx, dy);
+        if (m.mode === 'flex') {
+          const t = Math.max(on ? Math.exp(-(d * d) / (R * R)) : 0, Math.max(0, 1 - Math.abs(i - m.wave) / 1.6));
+          l.w += (t - l.w) * .14;
+          const wg = Math.round(m.W0 + ((m.W0 < 520 ? 800 : 200) - m.W0) * l.w), wd = Math.round(m.D0 + ((m.D0 < 88 ? 100 : 75) - m.D0) * l.w), key = wg * 1000 + wd;
+          if (key !== l.last) { l.last = key; el.style.fontVariationSettings = `"wght" ${wg}, "wdth" ${wd}, "opsz" 96`; }
+        } else if (m.mode === 'dance') {
+          l.w += ((on && d < R * 1.2 ? 1 - d / (R * 1.2) : 0) - l.w) * .1;
+          const y = Math.sin(T * 2.2 + i * .7) * fs * (.03 + l.w * .17), rot = Math.sin(T * 1.7 + i * 1.1) * (3 + l.w * 16);
+          el.style.transform = `translateY(${y.toFixed(1)}px) rotate(${rot.toFixed(1)}deg)`;
+          const key = l.w * 60 | 0;
+          if (key !== l.last || key) { l.last = key; el.style.color = key ? `hsl(${Math.round(G.pal.hue + i * 26 + T * 50) % 360} ${Math.round(l.w * 92)}% ${Math.round(93 - l.w * 24)}%)` : ''; }
+        } else if (m.mode === 'taffy') {
+          const f = on && d < R * 1.4 ? 1 - d / (R * 1.4) : 0;
+          const ty = f * (dy > 0 ? 1.1 : -.4), tx = f * Math.max(-1, Math.min(1, dx / R)) * 30;
+          l.vy = (l.vy + (ty - l.y) * .16) * .8; l.y += l.vy; l.vx = (l.vx + (tx - l.x) * .16) * .8; l.x += l.vx;
+          const key = (l.x * 20 | 0) * 4099 + (l.y * 200 | 0);
+          if (key !== l.last) { l.last = key; el.style.transform = `skewX(${l.x.toFixed(1)}deg) scaleY(${(1 + l.y).toFixed(3)})`; }
+        } else {
+          let ax = 0, ay = 0;
+          if (on && d < R * 1.4) { const f = 1 - d / (R * 1.4); ax = dx / (d + 1) * f * 9 + M.vx * f * .5; ay = dy / (d + 1) * f * 9 + M.vy * f * .5; }
+          l.vx = (l.vx + ax - l.x * .07) * .84; l.vy = (l.vy + ay - l.y * .07) * .84; l.x += l.vx; l.y += l.vy; l.r += (l.vx * 1.6 - l.r) * .2;
+          const key = (l.x * 10 | 0) * 7919 + (l.y * 10 | 0) * 31 + (l.r * 10 | 0);
+          if (key !== l.last) { l.last = key; el.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) rotate(${l.r.toFixed(1)}deg)`; }
+        }
+      }
     }
 
     const newSeed = () => (Math.random() * 2 ** 32) >>> 0;

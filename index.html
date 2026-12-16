@@ -851,7 +851,7 @@
       M.a += (M.ta - M.a) * .1;
       if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`; ctx.fillRect(0, 0, W, H); }
       step(now - t0, k);
-      markTick();
+      markTick(); trailTick();
     }
 
     // --- The wordmark is interactive, and how it behaves is rolled along with the field. ---
@@ -1228,6 +1228,61 @@
           if (key !== l.last) { l.last = key; el.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) rotate(${l.r.toFixed(1)}deg)`; }
           tint(l, Math.hypot(l.x, l.y) / (fs * .35), i, T);
         }
+      }
+    }
+
+    // --- The pointer leaves a trail through the text. Letters it passes take colour and fade back
+    // slowly; the monospaced links also scramble for a moment (their letters are all one width, so
+    // nothing shifts). Colour only, no size or weight changes: the text never reflows and stays readable.
+    const TR = { rows: [], lit: new Set(), moved: false, lx: 0, ly: 0, hue: 0 };
+    if (!reduce) {
+      const by = new Map();
+      document.querySelectorAll('.name, .desc, .links a, footer nav a').forEach(el => {
+        const mono = el.matches('.links a, footer a'), txt = el.textContent, row = el.closest('li, footer');
+        if (el.tagName === 'A') el.setAttribute('aria-label', txt);
+        el.textContent = '';
+        if (!by.has(row)) by.set(row, { el: row, chars: [] });
+        for (const ch of txt) {
+          if (ch === ' ') { el.appendChild(document.createTextNode(' ')); continue; }
+          const s = document.createElement('span'); s.textContent = ch; el.appendChild(s);
+          by.get(row).chars.push({ el: s, ch, mono, on: false, hit: 0, busy: false });
+        }
+      });
+      TR.rows = [...by.values()];
+      addEventListener('pointermove', () => { TR.moved = true; }, { passive: true });
+    }
+    const GLY = '01<>/\\{}[]#$%&*+=?';
+    function trailTick() {
+      const fr = ++TR.n || (TR.n = 1);
+      if (TR.moved && M.inside) {
+        TR.moved = false;
+        const x1 = M.tx, y1 = M.ty, d = Math.hypot(x1 - TR.lx, y1 - TR.ly), far = d > 400, n = far ? 1 : Math.min(10, 1 + (d / 12 | 0)), R = 26;
+        const x0 = far ? x1 : TR.lx, y0 = far ? y1 : TR.ly;
+        TR.lx = x1; TR.ly = y1; TR.hue += Math.min(d, 60) * .5;
+        const loX = Math.min(x0, x1) - R, hiX = Math.max(x0, x1) + R, loY = Math.min(y0, y1) - R, hiY = Math.max(y0, y1) + R;
+        for (const row of TR.rows) {
+          const rr = row.el.getBoundingClientRect(); if (rr.bottom < loY || rr.top > hiY || rr.right < loX || rr.left > hiX) continue;
+          for (const c of row.chars) {
+            const b = c.el.getBoundingClientRect(), cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+            if (cx < loX || cx > hiX || cy < loY || cy > hiY) continue;
+            for (let i = 1; i <= n; i++) {
+              const t = i / n, dx = cx - (x0 + (x1 - x0) * t), dy = cy - (y0 + (y1 - y0) * t);
+              if (dx * dx + dy * dy > R * R) continue;
+              c.hit = fr; c.el.style.transition = 'none';
+              c.el.style.color = `hsl(${Math.round(G.pal.hue + TR.hue + cx * .25) % 360} 92% 72%)`;
+              if (!c.on) { c.on = true; TR.lit.add(c); }
+              if (c.mono && !c.busy) {
+                c.busy = true; c.el.textContent = GLY[Math.random() * GLY.length | 0];
+                setTimeout(() => { c.el.textContent = GLY[Math.random() * GLY.length | 0]; }, 70);
+                setTimeout(() => { c.el.textContent = c.ch; c.busy = false; }, 150 + Math.random() * 160);
+              }
+              break;
+            }
+          }
+        }
+      }
+      for (const c of TR.lit) if (c.hit < fr) {           // left behind: start the slow fade back
+        c.el.style.transition = 'color 2.6s cubic-bezier(.3, 0, .3, 1)'; c.el.style.color = ''; c.on = false; TR.lit.delete(c);
       }
     }
 

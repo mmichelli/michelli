@@ -935,17 +935,22 @@
     // to the right edge of the window; the ones in FULL break out and span the whole window.
     const FULL = new Set(['lines', 'bars', 'glitch', 'schotter', 'mosaic', 'grow']);
     function fit() {
-      const full = FULL.has(MK.mode), edge = Math.max(10, innerWidth * .016);
+      const full = FULL.has(MK.mode), VW = document.documentElement.clientWidth, edge = Math.max(10, VW * .016);
       mark.style.transition = 'none'; mark.style.marginLeft = ''; mark.style.fontSize = '100px';
-      let w = 0; for (const l of letters) w += l.el.offsetWidth;
-      let left = mark.getBoundingClientRect().left;
-      const pad = parseFloat(getComputedStyle(mark.parentNode.parentNode).paddingLeft) || 20;
-      const avail = full ? innerWidth - edge * 2 : innerWidth - left - pad;
-      mark.style.fontSize = Math.min(avail / w * 100 * (MK.mode === 'flex' ? .88 : 1), innerHeight * (full ? .62 : .55)).toFixed(1) + 'px';
-      if (full) {
-        left = mark.getBoundingClientRect().left; w = 0; for (const l of letters) w += l.el.offsetWidth;
-        mark.style.marginLeft = (parseFloat(getComputedStyle(mark).marginLeft) - left + Math.max(edge, (innerWidth - w) / 2)).toFixed(1) + 'px';
+      const width = () => { let w = 0; for (const l of letters) w += l.el.offsetWidth; return w; };
+      let w = width();
+      if (MK.mode === 'flex') {                      // leave room for the letters to swell
+        const fv = mark.style.fontVariationSettings;
+        mark.style.fontVariationSettings = `"wght" ${Math.max(MK.W0, MK.W0 < 520 ? 800 : 0)}, "wdth" ${Math.max(MK.D0, MK.D0 < 88 ? 100 : 0)}, "opsz" 96`;
+        w += (width() - w) * .7; mark.style.fontVariationSettings = fv;
       }
+      const left = () => mark.getBoundingClientRect().left;
+      const pad = parseFloat(getComputedStyle(mark.parentNode.parentNode).paddingLeft) || 20;
+      const avail = full ? VW - edge * 2 : VW - left() - pad;
+      let fs = Math.min(avail / w * 100, innerHeight * (full ? .62 : .55));
+      mark.style.fontSize = fs.toFixed(1) + 'px';
+      for (let i = 0; i < 4 && width() > avail + .5; i++) { fs *= avail / width() * .995; mark.style.fontSize = fs.toFixed(1) + 'px'; }   // whatever the browser did, it has to fit
+      if (full) mark.style.marginLeft = (parseFloat(getComputedStyle(mark).marginLeft) - left() + Math.max(edge, (VW - width()) / 2)).toFixed(1) + 'px';
     }
 
     function tinted(src, col) {
@@ -959,11 +964,15 @@
       const Wc = Math.ceil(r.width) + P * 2, Hc = Math.ceil(r.height) + P * 2, S = devicePixelRatio > 1.5 && Wc * Hc < 1.1e6 ? 2 : 1;
       const o = document.createElement('canvas'), c = o.getContext('2d', { willReadFrequently: true });
       o.width = Wc * S; o.height = Hc * S; c.scale(S, S);
-      c.font = `${m.W0} ${fs}px Bricolage`;
+      c.font = `${m.W0} ${m.st[0]} ${fs}px Bricolage`;
+      if (!c.font.includes('Bricolage')) c.font = `${m.W0} ${fs}px Bricolage`;
       if ('fontStretch' in c) c.fontStretch = m.st[0];
       if ('letterSpacing' in c) c.letterSpacing = st.letterSpacing;
-      const mt = c.measureText(TXT), asc = mt.fontBoundingBoxAscent, desc = mt.fontBoundingBoxDescent;
-      c.fillStyle = INK; c.fillText(TXT, P, P + (r.height - (asc + desc)) / 2 + asc);
+      const mt = c.measureText(TXT), asc = mt.fontBoundingBoxAscent || fs * .93, desc = mt.fontBoundingBoxDescent || fs * .27;
+      // Not every browser can condense or track canvas text; where it comes out wider than the real name, squeeze it to match.
+      let tw = 0; for (const l of letters) tw += l.el.offsetWidth;
+      const sq = mt.width > tw * 1.01 ? tw / mt.width : 1;
+      c.fillStyle = INK; c.translate(P, 0); c.scale(sq, 1); c.fillText(TXT, 0, P + (r.height - (asc + desc)) / 2 + asc);
       const d = c.getImageData(0, 0, o.width, o.height).data, cell = Math.max(2, Math.round(fs / 62));
       const gw = Math.ceil(Wc / cell), gh = Math.ceil(Hc / cell), g = new Uint8Array(gw * gh), sat = new Uint32Array((gw + 1) * (gh + 1)), cells = [];
       for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {

@@ -1240,16 +1240,40 @@
     }
 
     // --- The page ends in a band of dots. At rest it is ornament: a sixteen-step pattern repeated edge
-    // to edge. Touch it and it is a drum machine and a synth: the top five rows are notes in the same
-    // scale as the name, the bottom three (drawn as rings) are hat, snare and kick. Tap dots to write
-    // your own loop; it is remembered. The lineage is Toshio Iwai's Tenori-on and André Michelle's
-    // ToneMatrix, and the other ways of running it borrow from Steve Reich (phase: a second, slightly
-    // slower reading drifts against the first), Conway (life: the pattern evolves each pass) and
-    // Brian Eno (loops: every row is read at its own speed). Bounce runs the playhead back and forth,
-    // canon answers the tune four steps later an octave up, and chance (John Cage) leaves notes out by dice.
+    // to edge. Touch it and it is an instrument: the top five rows are notes in the same scale as the
+    // name, the bottom three (drawn as rings) are hat, snare and kick. Tap dots to write your own
+    // pattern; it is remembered. What reads the pattern is the interesting part, and can be changed:
+    //   scan     a playhead sweeps the columns (Toshio Iwai's Tenori-on, André Michelle's ToneMatrix)
+    //   balls    balls bounce through the band and sound every dot they strike (Iwai's Electroplankton); drag to throw one
+    //   walkers  boxes march in straight lines, sound what they cross and turn when they meet (Batuhan Bozkurt's Otomata)
+    //   ant      Langton's ant: it turns one way on a dot and the other on a gap, rewriting the pattern as it goes
+    //   radar    a hand sweeps round each repeat like a clock and sounds what it passes
+    //   rings    every tap sends out a ring that sounds what it reaches, and comes back round (Eno and Chilvers' Bloom)
+    //   life     the pattern is a Game of Life board and moves on a generation every pass (Conway)
+    //   phase    a second, slightly slower reading drifts against the first (Steve Reich)
+    //   chance   notes are left out by dice (John Cage)
     const gcv = document.getElementById('grid'), gx = gcv.getContext('2d'), sqc = document.getElementById('seqc');
-    const SEQM = ['straight', 'bounce', 'canon', 'phase', 'chance', 'life', 'loops'], L = 16, SR = 8, RATE = [1, .75, .5, 1, .75, 1, .5, 1];
+    const SEQM = ['scan', 'balls', 'walkers', 'ant', 'radar', 'rings', 'life', 'phase', 'chance'], L = 16, SR = 8;
     let SQ = null, seqVisible = false, NOISE = null;
+    const SEC = new Uint8Array(L * SR), GRAV = 22;
+    for (let i = 0; i < L * SR; i++) SEC[i] = ((Math.atan2((i / L | 0) - 3.5, i % L - 7.5) / 6.2832 + 1) % 1) * L | 0;
+    const ball = (x, y, vx, vy) => ({ x, y, vx, vy, v0: Math.sqrt(2 * GRAV * (4.2 + Math.random() * 3)), tr: [], hue: Math.random() * 360 });
+    function initPlayers(s) {
+      const R = Math.random; s.st = s.stB = -1; s.agv = s.antv = null; s.rad = -1; s.down = null;
+      s.ag = []; for (let i = 0, n = Math.max(4, s.C / 7 | 0); i < n; i++) { const d = R() * 4 | 0; s.ag.push({ x: R() * s.C | 0, y: R() * SR | 0, dx: [0, 1, 0, -1][d], dy: [-1, 0, 1, 0][d] }); }
+      s.ants = [{ x: 4, y: 3, d: 0 }, { x: 11, y: 4, d: 2 }];
+      s.balls = []; for (let i = 0; i < 4; i++) s.balls.push(ball(1 + R() * (s.C - 2), R() * 3, (R() < .5 ? -1 : 1) * (1.5 + R() * 2.5), 0));
+      s.rings = []; s.em = [{ x: s.C * .3, y: 3.5, next: 0 }, { x: s.C * .7, y: 2.5, next: 900 }];
+    }
+    // The free-moving players don't keep time themselves, so what they strike is snapped to the next sixteenth.
+    function qtrig(s, r, c, now) {
+      const st = ((c - s.off) % L + L) % L, i = r * L + st; if (now - s.cool[i] < 110) return; s.cool[i] = now;
+      let when = 0, slot = now / 110 | 0;
+      if (s.live) { const ms = 60000 / s.bpm / 4, ck = AC.currentTime * 1000; when = (((s.next - ck) % ms) + ms) % ms / 1000; slot = Math.round((ck + when * 1000) / ms); }
+      if (slot !== s.slot) { s.slot = slot; s.slotN = 0; }
+      if (s.slotN++ < 4) trig(r, st, when, 0);         // no more than four voices on one beat, or it turns to mush
+      s.heat[i] = 1; s.rip.push({ c: st, r, t: now / 1000 });
+    }
     if ('IntersectionObserver' in window) new IntersectionObserver(e => { seqVisible = e[0].isIntersecting; }).observe(gcv); else seqVisible = true;
 
     function drum(k, when, vel, chip) {
@@ -1338,20 +1362,39 @@
       if (SQ && SQ.user) { fitSeq(); return; }          // your own loop survives a re-roll and a resize; only the key changes
       let a = Math.imul((h ^ 0xA5A5A5) >>> 0, 0x85EBCA6B) >>> 0;
       const rnd = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-      const old = SQ, s = SQ = { g: new Uint8Array(L * SR), heat: new Float32Array(L * SR), rip: [], q: [], pos: new Int8Array(SR).fill(-1), play: old ? old.play : false, shown: old ? old.shown : false,
-        lit: old ? old.lit : 0, mode: old ? old.mode : 'straight', kit: old ? old.kit : rnd() * KITS.length | 0, score: rnd() * SCORES.length | 0, bpm: old ? old.bpm : 96 + (rnd() * 30 | 0), n: -1, nB: -1, next: 0, nextB: 0, st: -1, stB: -1, user: false };
+      const old = SQ, s = SQ = { g: new Uint8Array(L * SR), heat: new Float32Array(L * SR), rip: [], q: [], play: old ? old.play : false, shown: old ? old.shown : false,
+        lit: old ? old.lit : 0, mode: old ? old.mode : SEQM[rnd() * 6 | 0], cool: new Float64Array(L * SR), kit: old ? old.kit : rnd() * KITS.length | 0, score: rnd() * SCORES.length | 0, bpm: old ? old.bpm : 96 + (rnd() * 30 | 0), n: -1, nB: -1, next: 0, nextB: 0, st: -1, stB: -1, user: false };
       compose(s, rnd);
-      if (!old) try { const t = JSON.parse(localStorage.getItem('tune')); if (t && t.g && t.g.length === L * SR) { s.g.set(t.g); s.bpm = Math.max(60, Math.min(180, t.bpm | 0)) || s.bpm; if (SEQM.includes(t.mode)) s.mode = t.mode; if (t.kit >= 0 && t.kit < KITS.length) s.kit = t.kit | 0; s.user = true; } } catch (e) {}
-      fitSeq(); seqUI();
+      if (!old) try { const t = JSON.parse(localStorage.getItem('tune')); if (t && t.g && t.g.length === L * SR) { s.g.set(t.g); s.bpm = Math.max(60, Math.min(180, t.bpm | 0)) || s.bpm; if (SEQM.includes(t.mode)) s.mode = t.mode; else if (t.mode) s.mode = 'scan'; if (t.kit >= 0 && t.kit < KITS.length) s.kit = t.kit | 0; s.user = true; } } catch (e) {}
+      fitSeq(); initPlayers(s); seqUI();
     }
     // Work out what sounds on step n, schedule it `when` seconds ahead on the audio clock, and return it for the dots to show.
     function seqStep(s, n, when, b) {
-      const hits = [], st = s.mode === 'bounce' && !b ? (n % 30 < 16 ? n % 30 : 30 - n % 30) : n % L;
-      if (b) { for (let r = 0; r < 5; r++) if (s.g[r * L + st]) { trig(r, st, when, 1); hits.push(r * L + st); } return { st: -1, stB: st, hits }; }
-      if (s.mode === 'loops') {
-        const pos = new Int8Array(SR);
-        for (let r = 0; r < SR; r++) { const p = Math.floor(n * RATE[r]) % L; pos[r] = p; if ((n === 0 || p !== Math.floor((n - 1) * RATE[r]) % L) && s.g[r * L + p]) { trig(r, p, when, 0); hits.push(r * L + p); } }
-        return { st, pos, hits };
+      const hits = [], st = n % L, m = s.mode, g = s.g;
+      if (b) { for (let r = 0; r < 5; r++) if (g[r * L + st]) { trig(r, st, when, 1); hits.push(r * L + st); } return { st: -1, stB: st, hits }; }
+      if (m === 'balls' || m === 'rings') return { st: -1, hits };
+      if (m === 'walkers') {
+        for (const a of s.ag) {
+          let nx = a.x + a.dx, ny = a.y + a.dy;
+          if (nx < 0 || nx >= s.C || ny < 0 || ny >= SR) { a.dx = -a.dx; a.dy = -a.dy; nx = a.x + a.dx; ny = a.y + a.dy; }
+          a.x = Math.max(0, Math.min(s.C - 1, nx)); a.y = Math.max(0, Math.min(SR - 1, ny));
+          const t = ((a.x - s.off) % L + L) % L, i = a.y * L + t; if (g[i] && !hits.includes(i)) { trig(a.y, t, when, 0); hits.push(i); }
+        }
+        const seen = new Map(); for (const a of s.ag) { const k = a.y * 256 + a.x; seen.set(k, (seen.get(k) || 0) + 1); }
+        for (const a of s.ag) if (seen.get(a.y * 256 + a.x) > 1) { const t = a.dx; a.dx = -a.dy; a.dy = t; }
+        return { st: -1, hits, ag: s.ag.map(a => a.y * 256 + a.x) };
+      }
+      if (m === 'ant') {
+        if (n % 2 === 0) for (const a of s.ants) {
+          const i = a.y * L + a.x;
+          if (g[i]) { a.d = (a.d + 1) % 4; g[i] = 0; trig(a.y, a.x, when, 0); hits.push(i); } else { a.d = (a.d + 3) % 4; g[i] = 1; }
+          a.x = (a.x + [0, 1, 0, -1][a.d] + L) % L; a.y = (a.y + [-1, 0, 1, 0][a.d] + SR) % SR;
+        }
+        return { st: -1, hits, ants: s.ants.map(a => a.y * L + a.x) };
+      }
+      if (m === 'radar') {
+        let k = 0; for (let i = 0; i < L * SR; i++) if (SEC[i] === st && g[i] && (i >= 5 * L || k++ < 4)) { trig(i / L | 0, i % L, when, 0); hits.push(i); }
+        return { st: -1, rad: st, hits };
       }
       if (s.mode === 'life' && st === 0 && n > 0) {
         const g = s.g, nx = new Uint8Array(L * SR); let alive = 0, same = true;
@@ -1362,7 +1405,6 @@
         if (alive < 6 || same) compose(s, Math.random, s.score); else s.g = nx;      // died out or froze: a fresh loop
       }
       let k = 0; for (let r = 0; r < SR; r++) if (s.g[r * L + st] && (r >= 5 || k++ < 4) && (s.mode !== 'chance' || r === 7 || Math.random() < .62)) { trig(r, st, when, s.mode === 'chance' && r < 5 && Math.random() < .15); hits.push(r * L + st); }
-      if (s.mode === 'canon') { const e = (st + L - 4) % L; for (let r = 0; r < 5; r++) if (s.g[r * L + e]) { trig(r, st, when, 1); hits.push(r * L + e); } }
       return { st, hits };
     }
     function seqTick(now) {
@@ -1374,12 +1416,38 @@
         if (s.mode === 'phase') while (s.nextB < ck + 110) { s.nB++; const e = seqStep(s, s.nB, Math.max(0, (s.nextB - ck) / 1000), 1); e.t = s.nextB; s.q.push(e); s.nextB += ms * 1.015; }
         for (let i = 0; i < s.q.length;) {               // what was scheduled becomes visible when its time comes
           const e = s.q[i]; if (e.t > ck) { i++; continue; }
-          if (e.st >= 0) s.st = e.st; if (e.stB >= 0) s.stB = e.stB; if (e.pos) s.pos = e.pos;
+          if (e.st >= 0) s.st = e.st; if (e.stB >= 0) s.stB = e.stB; if (e.ag) s.agv = e.ag; if (e.ants) s.antv = e.ants; if (e.rad >= 0) { s.rad = e.rad; s.radAt = now; }
           for (const h of e.hits) { s.heat[h] = 1; s.rip.push({ c: h % L, r: h / L | 0, t: now / 1000 }); }
           s.q.splice(i, 1);
         }
-        while (s.rip.length > 16) s.rip.shift();
+        const dt = Math.min(.05, (now - (s.lastT || now)) / 1000);
+        if (s.mode === 'balls') for (const b of s.balls) {
+          b.vy += GRAV * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+          if (b.x < .2) { b.x = .2; b.vx = Math.abs(b.vx); } else if (b.x > s.C - .2) { b.x = s.C - .2; b.vx = -Math.abs(b.vx); }
+          if (b.y < .2) { b.y = .2; b.vy = Math.abs(b.vy); } else if (b.y > SR - .2) { b.y = SR - .2; b.vy = -b.v0; }      // the floor always gives the same kick, so they never tire
+          const cx = Math.floor(b.x), cy = Math.floor(b.y);
+          for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+            const c = cx + i, r = cy + j; if (c < 0 || r < 0 || c >= s.C || r >= SR || !s.g[r * L + ((c - s.off) % L + L) % L]) continue;
+            const dx = b.x - c - .5, dy = b.y - r - .5, d = Math.hypot(dx, dy); if (d >= .5 || d < .001) continue;
+            const nx = dx / d, ny = dy / d, vn = b.vx * nx + b.vy * ny;
+            if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; b.vx = Math.max(-9, Math.min(9, b.vx)); qtrig(s, r, c, now); }
+            b.x = c + .5 + nx * .5; b.y = r + .5 + ny * .5;
+          }
+          b.tr.push(b.x, b.y); if (b.tr.length > 28) b.tr.splice(0, 2);
+        }
+        if (s.mode === 'rings') {
+          const per = 60000 / s.bpm * 8;
+          for (const e of s.em) if (now >= e.next) { e.next = now + per; s.rings.push({ x: e.x, y: e.y, t: now, rp: 0 }); }
+          for (const q of s.rings) {
+            const rad = (now - q.t) / 1000 * 5.5, c0 = Math.max(0, Math.floor(q.x - rad - 1)), c1 = Math.min(s.C - 1, Math.ceil(q.x + rad + 1));
+            for (let r = 0; r < SR; r++) for (let c = c0; c <= c1; c++) { const d = Math.hypot(c + .5 - q.x, r + .5 - q.y); if (d >= q.rp && d < rad && s.g[r * L + ((c - s.off) % L + L) % L]) qtrig(s, r, c, now); }
+            q.rp = rad;
+          }
+          s.rings = s.rings.filter(q => q.rp < 15);
+        }
+        while (s.rip.length > 18) s.rip.shift();
       }
+      s.lastT = now;
       if (!seqVisible) return;
       const rect = gcv.getBoundingClientRect(), cs = s.cs, C = s.C, T = now / 1000;
       const hc = M.inside ? Math.floor((M.tx - rect.left) / cs) : -1, hr = M.inside && M.ty >= rect.top ? Math.floor((M.ty - rect.top) / cs) : -1;
@@ -1392,7 +1460,7 @@
       gx.setTransform(s.S, 0, 0, s.S, 0, 0); gx.clearRect(0, 0, cs * C, cs * SR);
       for (let r = 0; r < SR; r++) for (let c = 0; c < C; c++) {
         const st = ((c - s.off) % L + L) % L, i = r * L + st, ht = s.heat[i], on = s.g[i], ring = r >= 5;
-        const head = s.play && (s.mode === 'loops' ? st === s.pos[r] : st === s.st || (s.mode === 'phase' && r < 5 && st === s.stB));
+        const head = s.play && (st === s.st || (s.mode === 'phase' && r < 5 && st === s.stB));
         let rip = 0, rh = 0;
         for (const q of s.rip) { let dx = Math.abs(st - q.c); if (dx > L / 2) dx = L - dx; const age = T - q.t, ph = age * 10 - Math.hypot(dx, r - q.r); if (ph > 0 && ph < 2.2) { const v = Math.sin(ph / 2.2 * Math.PI) * (1 - age / 1.5); if (v > rip) { rip = v; rh = q.c * 16 + q.r * 22; } } }
         const wob = .5 + .5 * Math.sin(c * .33 + r * .55 - T * 1.05), fade = .55 + .45 * (r / (SR - 1));
@@ -1405,6 +1473,26 @@
         const col = Math.max(ht, rip * (on ? .9 : .7), f * f * .45);
         if (col > .04) { gx.globalAlpha = Math.min(1, col * 1.15); gx.fillStyle = gx.strokeStyle = `hsl(${hueAt(ht > rip ? st * 16 + r * 22 : rh || st * 16, T)} 94% 66%)`; shape(); }
         if (c === hc && r === hr) { gx.globalAlpha = 1; gx.strokeStyle = ACC; gx.lineWidth = 1.5; gx.beginPath(); gx.arc(x, y, cs * .46, 0, 6.2832); gx.stroke(); }
+        if (s.play && s.mode === 'ant' && s.antv && s.antv.includes(i)) { gx.globalAlpha = 1; gx.strokeStyle = ACC; gx.lineWidth = 1.5; gx.strokeRect(x - cs * .42, y - cs * .42, cs * .84, cs * .84); }
+      }
+      gx.globalAlpha = 1;
+      if (!s.play) return;
+      if (s.mode === 'walkers' && s.agv) { gx.strokeStyle = INK; gx.lineWidth = 1.5; for (const v of s.agv) { gx.beginPath(); gx.arc((v % 256 + .5) * cs, ((v >> 8) + .5) * cs, cs * .44, 0, 6.2832); gx.stroke(); } }
+      if (s.mode === 'radar' && s.rad >= 0) {
+        const a = (s.rad + Math.min(1, (now - s.radAt) / (60000 / s.bpm / 4))) / L * 6.2832;
+        for (let cx = s.off - L + 8; cx < C + 9; cx += L) {
+          const x = cx * cs, y = 4 * cs, gr = gx.createLinearGradient(x, y, x + Math.cos(a) * cs * 9, y + Math.sin(a) * cs * 9);
+          gr.addColorStop(0, ACC); gr.addColorStop(1, 'rgba(0,0,0,0)'); gx.strokeStyle = gr; gx.lineWidth = 2; gx.beginPath(); gx.moveTo(x, y); gx.lineTo(x + Math.cos(a) * cs * 9, y + Math.sin(a) * cs * 9); gx.stroke();
+        }
+      }
+      if (s.mode === 'rings') for (const q of s.rings) { gx.globalAlpha = Math.max(0, 1 - q.rp / 15) * .8; gx.strokeStyle = `hsl(${hueAt(q.x * 9, T)} 90% 68%)`; gx.lineWidth = 2; gx.beginPath(); gx.arc(q.x * cs, q.y * cs, q.rp * cs, 0, 6.2832); gx.stroke(); }
+      if (s.mode === 'balls') {
+        for (const b of s.balls) {
+          gx.fillStyle = `hsl(${hueAt(b.hue, T)} 92% 68%)`;
+          for (let i = 0; i < b.tr.length; i += 2) { gx.globalAlpha = (i / b.tr.length) ** 2 * .5; gx.beginPath(); gx.arc(b.tr[i] * cs, b.tr[i + 1] * cs, cs * (.05 + .13 * i / b.tr.length), 0, 6.2832); gx.fill(); }
+          gx.globalAlpha = 1; gx.beginPath(); gx.arc(b.x * cs, b.y * cs, cs * .2, 0, 6.2832); gx.fill();
+        }
+        if (s.down && M.inside) { gx.globalAlpha = .7; gx.strokeStyle = ACC; gx.lineWidth = 1.5; gx.beginPath(); gx.moveTo(s.down.x - rect.left, s.down.y - rect.top); gx.lineTo(M.tx - rect.left, M.ty - rect.top); gx.stroke(); }   // the throw you are winding up
       }
       gx.globalAlpha = 1;
     }
@@ -1419,8 +1507,22 @@
       if (!s.play) { s.play = s.shown = true; s.n = s.nB = st - 1; s.live = null; }    // the first touch starts it
       saveSeq(); seqUI();
     }
-    gcv.addEventListener('pointerdown', e => { wake(); seqPoke(e, false); });
-    gcv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' ? e.buttons & 1 : e.pressure > 0) seqPoke(e, true); });
+    addEventListener('pointerup', e => {             // in balls: a tap edits a dot, a drag throws a ball
+      const s = SQ, d = s && s.down; if (!d) return; s.down = null;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y, len = Math.hypot(dx, dy);
+      if (len < 8) { seqPoke({ clientX: d.x, clientY: d.y }, false); return; }
+      const rect = gcv.getBoundingClientRect(), k = Math.min(4, 14 / (len / s.cs)) / s.cs;
+      s.balls.push(ball((d.x - rect.left) / s.cs, Math.max(.3, (d.y - rect.top) / s.cs), dx * k, dy * k)); if (s.balls.length > 8) s.balls.shift();
+      if (!s.play) { s.play = s.shown = true; s.live = null; seqUI(); }
+    });
+    addEventListener('pointercancel', () => { if (SQ) SQ.down = null; });
+    gcv.addEventListener('pointerdown', e => {
+      wake(); const s = SQ; if (!s) return;
+      if (s.mode === 'balls') { s.down = { x: e.clientX, y: e.clientY }; return; }
+      seqPoke(e, false);
+      if (s.mode === 'rings') { const rect = gcv.getBoundingClientRect(); s.em.push({ x: (e.clientX - rect.left) / s.cs, y: (e.clientY - rect.top) / s.cs, next: 0 }); if (s.em.length > 4) s.em.shift(); }
+    });
+    gcv.addEventListener('pointermove', e => { if (SQ && SQ.mode !== 'balls' && (e.pointerType === 'mouse' ? e.buttons & 1 : e.pressure > 0)) seqPoke(e, true); });
     sqc.addEventListener('click', e => {
       const s = SQ, bt = e.target.closest('[data-a]'), a = bt && bt.dataset.a; if (!a || !s) return;
       wake();
@@ -1429,7 +1531,7 @@
       if (a === 'score') { compose(s, Math.random, (s.score + 1) % SCORES.length); saveSeq(); s.drawn = true; }
       if (a === 'kit') { s.kit = (s.kit + 1) % KITS.length; saveSeq(); voice(s.kit, 7, .34, 0, 0); }
       if (a === 'slow' || a === 'fast') { s.bpm = Math.max(60, Math.min(180, s.bpm + (a === 'fast' ? 4 : -4))); saveSeq(); }
-      if (a === 'mode') { s.mode = SEQM[(SEQM.indexOf(s.mode) + 1) % SEQM.length]; s.nB = s.n; s.nextB = s.next; saveSeq(); }
+      if (a === 'mode') { s.mode = SEQM[(SEQM.indexOf(s.mode) + 1) % SEQM.length]; initPlayers(s); s.nB = s.n; s.nextB = s.next; s.q.length = 0; saveSeq(); }
       seqUI();
     });
 

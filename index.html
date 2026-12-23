@@ -42,21 +42,19 @@
     .veil {
       --dim: 0;                                       /* raised by the script as the list scrolls over the field */
       position: fixed; inset: 0; z-index: 1; pointer-events: none;
-      background:
-        linear-gradient(rgba(7,8,10,var(--dim)), rgba(7,8,10,var(--dim))),
-        linear-gradient(180deg, rgba(7,8,10,0) 42%, rgba(7,8,10,.55) 76%, rgba(7,8,10,.93) 100%);
+      background: linear-gradient(180deg, rgba(7,8,10,0) 42%, rgba(7,8,10,.55) 76%, rgba(7,8,10,.93) 100%);
     }
+    .veil::after { content: ""; position: absolute; inset: 0; background: #07080a; opacity: var(--dim); will-change: opacity; }
     .wrap { position: relative; z-index: 2; max-width: 62rem; margin: 0 auto; padding: 0 var(--gutter); min-height: 100vh; display: flex; flex-direction: column; pointer-events: none; }
     .wrap a, .wrap button { pointer-events: auto; }
 
     /* First screen: the field, and the name. The list only peeks in at the bottom edge. */
-    header { position: relative; min-height: calc(100vh - 4.6rem); min-height: calc(100svh - 4.6rem); display: flex; align-items: flex-end; padding-bottom: clamp(1.25rem, 4vh, 2.75rem); }
+    header { position: relative; will-change: transform; min-height: calc(100vh - 4.6rem); min-height: calc(100svh - 4.6rem); display: flex; align-items: flex-end; padding-bottom: clamp(1.25rem, 4vh, 2.75rem); }
     h1 {
       position: relative;
       font-size: clamp(4.25rem, 18vw, 13rem); line-height: .8; letter-spacing: -.045em; margin-left: -.045em;
       font-weight: 600; font-variation-settings: "wght" 600, "wdth" 88, "opsz" 96;
       transition: font-variation-settings 1.6s cubic-bezier(.2, .7, .2, 1);
-      text-shadow: 0 0 2.5rem rgba(7, 8, 10, .55);
     }
     h1 { white-space: nowrap; }
     h1 span { display: inline-block; transform-origin: 50% 85%; will-change: transform; }
@@ -370,7 +368,7 @@
     let trail, trail2, gw, gh; const GS = 5;        // slime: a coarse map of where everyone has been
 
     function start(seed) {
-      G = generate(seed); C = CFG[G.type];
+      G = generate(seed); C = CFG[G.type]; born = 0; ema = 16.7; const wasLow = low; low = false;
       // The page takes its accent from the field, and the wordmark takes a new weight and
       // width from the same seed: the identity is a system, not a fixed logo.
       const hsh = Math.imul((seed ^ 0x51ED27) >>> 0, 0x9E3779B1) >>> 0;
@@ -398,6 +396,7 @@
       groups = Array.from({ length: NB }, () => []);
       parts.forEach((p, i) => groups[i % NB].push(p));
       if (INIT[G.type]) INIT[G.type]();
+      if (wasLow) lighten();                         // once a device has shown it's slow, every roll starts light
       last = 0;
       cancelAnimationFrame(raf);
       const warm = { slime: 90, attractor: 90, coral: 190, ants: 220, spirals: 3, chladni: 120 }[G.type] || 30;
@@ -690,6 +689,7 @@
     let oc, octx, img, px32, lut, cw, ch, cs, pad = 0, A1, A2, B1, B2, S1, S2, antCols;
     const hsl = (h, sv, l) => { const a = sv * Math.min(l, 1 - l), f = n => { const q = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(q - 3, 9 - q, 1)))); }; return [f(0), f(8), f(4)]; };
     function gridInit(cells, padding) {             // padding: extra cells off-screen, so wall effects stay out of sight
+      cells *= Math.min(1, W * H / 1e6);             // a phone needs no more detail per pixel than a laptop
       pad = padding; cs = Math.max(3, Math.ceil(Math.sqrt(W * H / cells)));
       cw = Math.ceil(W / cs) + pad * 2; ch = Math.ceil(H / cs) + pad * 2;
       oc = document.createElement('canvas'); oc.width = cw; oc.height = ch; octx = oc.getContext('2d');
@@ -926,11 +926,22 @@
       return null;
     }
 
+    let MR, GR, skip = false, ema = 16.7, low = false, born = 0;
+    // A phone that can't keep up gets a steadier, lighter field: fewer particles, moved every other frame.
+    function lighten() {
+      low = true; const n = Math.floor(parts.length * .7), keep = new Set(parts.slice(0, n));
+      parts = parts.slice(0, n); groups = groups.map(g => g.filter(p => keep.has(p)));
+    }
     function frame(now) {
       raf = requestAnimationFrame(frame);
       const dt = now - last;
       if (last && dt < 15) return;                 // never more than ~60 updates a second
       const k = last ? Math.min(2, dt / 16.667) : 1; last = now;
+      MR = mark.getBoundingClientRect(); GR = gcv.getBoundingClientRect();   // all reads first: no layout forced mid-frame
+      if (!born) born = now;
+      if (dt < 100) ema += (dt - ema) * .04;
+      if (!low && now - born > 2500 && ema > 21) lighten();
+      const far = scrollY > innerHeight * 1.3 || low; skip = far && !skip;
       const px = M.x, py = M.y;
       M.x += (M.tx - M.x) * .18; M.y += (M.ty - M.y) * .18;
       M.vx += ((M.x - px) - M.vx) * .2; M.vy += ((M.y - py) - M.vy) * .2;
@@ -940,8 +951,10 @@
       WND.x = WND.gx; WND.y = WND.gy - Math.max(-3, Math.min(3, WND.sv * .08));
       pinchTick(k); lean();
       M.a += (M.ta - M.a) * .1;
-      if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`; ctx.fillRect(0, 0, W, H); }
-      step(now - t0, k);
+      if (skip) { markTick(); trailTick(); seqTick(now); return; }   // under the dimmed list, every other frame is enough
+      const kf = far ? k * 2 : k;
+      if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${Math.min(1, (G.fade * C.fm + C.fa) * (far ? 2 : 1))})`; ctx.fillRect(0, 0, W, H); }
+      step(now - t0, kf);
       for (let i = BURSTS.length - 1; i >= 0; i--) {
         const b = BURSTS[i]; b.r += 8 * k;
         if (b.r > b.R) { BURSTS.splice(i, 1); continue; }
@@ -1060,6 +1073,8 @@
       mark.style.fontSize = fs.toFixed(1) + 'px';
       for (let i = 0; i < 4 && width() > avail + .5; i++) { fs *= avail / width() * .995; mark.style.fontSize = fs.toFixed(1) + 'px'; }   // whatever the browser did, it has to fit
       if (full) mark.style.marginLeft = (parseFloat(getComputedStyle(mark).marginLeft) - left() + Math.max(edge, (VW - width()) / 2)).toFixed(1) + 'px';
+      for (const l of letters) { l.ox = l.el.offsetLeft; l.ow = l.el.offsetWidth; }   // measured once here, not every frame
+      TR.dirty = true;
     }
 
     function tinted(src, col) {
@@ -1316,7 +1331,7 @@
     }
 
     function lean() {
-      const sk = Math.max(-4, Math.min(4, WND.sv * .12)), key = `translate(${(-WND.gx * 4).toFixed(1)}px, ${(-WND.gy * 6).toFixed(1)}px) skewY(${sk.toFixed(2)}deg)` + (NS.x !== 1 || NS.y !== 1 ? ` scale(${NS.x.toFixed(3)}, ${NS.y.toFixed(3)})` : '');
+      const sk = Math.max(-4, Math.min(4, WND.sv * .12)), key = `translate(${Math.round(-WND.gx * 8) / 2}px, ${Math.round(-WND.gy * 12) / 2}px) skewY(${sk.toFixed(1)}deg)` + (NS.x !== 1 || NS.y !== 1 ? ` scale(${NS.x.toFixed(3)}, ${NS.y.toFixed(3)})` : '');
       if (key !== leanKey) { leanKey = key; header.style.transform = key; }
     }
 
@@ -1343,7 +1358,7 @@
 
     function markTick() {
       const m = MK; if (m.mode === 'none') return;
-      const r = mark.getBoundingClientRect(); if (r.bottom < -150 || r.top > innerHeight + 150) return;
+      const r = MR; if (!r || r.bottom < -150 || r.top > innerHeight + 150) return;
       let px = M.tx, py = M.ty, on = M.inside, fs = r.height / .8, T = performance.now() / 1000, boost = M.down ? 1.5 : 1;
       if (m.boom) {                                   // the blast: a reach that grows from the click and then lets go
         const b = m.boom; b.t++; if (b.t > 40) m.boom = null;
@@ -1352,7 +1367,7 @@
       // Crossing into a letter plays its note; the upper half of the name is an octave up.
       let hi = -1;
       if (on && py > r.top - r.height * .1 && py < r.bottom + r.height * .1)
-        for (let i = 0; i < letters.length; i++) { const x0 = r.left + letters[i].el.offsetLeft; if (px >= x0 && px < x0 + letters[i].el.offsetWidth) hi = i; }
+        for (let i = 0; i < letters.length; i++) { const x0 = r.left + letters[i].ox; if (px >= x0 && px < x0 + letters[i].ow) hi = i; }
       if (hi !== m.hi) { m.hi = hi; if (hi >= 0) pluck(hi + (py < r.top + r.height * .45 ? 5 : 0), Math.min(1, Math.hypot(M.vx, M.vy) / 18), px / innerWidth * 1.4 - .7); }
       if (CANVAS.has(m.mode)) {
         if (!m.g) return;
@@ -1363,7 +1378,7 @@
       const R = fs * .75 * boost;
       m.wave += .12; if (m.wave > 80) m.wave = -2;    // every so often a ripple runs through the name on its own
       for (let i = 0; i < letters.length; i++) {
-        const l = letters[i], el = l.el, dx = r.left + el.offsetLeft + el.offsetWidth / 2 - px, dy = r.top + r.height * .55 - py, d = Math.hypot(dx, dy);
+        const l = letters[i], el = l.el, dx = r.left + l.ox + l.ow / 2 - px, dy = r.top + r.height * .55 - py, d = Math.hypot(dx, dy);
         if (m.mode === 'flex') {
           const near = on ? Math.exp(-(d * d) / (R * R)) : 0, t = Math.max(near, Math.max(0, 1 - Math.abs(i - m.wave) / 1.6));
           l.w += (t - l.w) * .14; l.r += (near - l.r) * .14;
@@ -1622,7 +1637,7 @@
         while (s.rip.length > 18) s.rip.shift();
       }
       s.lastT = now;
-      const rect = gcv.getBoundingClientRect(), cs = s.cs, C = s.C, T = now / 1000;
+      const rect = GR || gcv.getBoundingClientRect(), cs = s.cs, C = s.C, T = now / 1000;
       const hc = M.inside ? Math.floor((M.tx - rect.left) / cs) : -1, hr = M.inside && M.ty >= rect.top ? Math.floor((M.ty - rect.top) / cs) : -1;
       const mx = (M.tx - rect.left) / cs - .5, my = (M.ty - rect.top) / cs - .5, lens = M.inside && my > -4;
       s.lit += ((s.play ? 1 : 0) - s.lit) * .06;
@@ -1716,7 +1731,7 @@
     // --- The pointer leaves a trail through the text. Letters it passes take colour and fade back
     // slowly; the monospaced links also scramble for a moment (their letters are all one width, so
     // nothing shifts). Colour only, no size or weight changes: the text never reflows and stays readable.
-    const TR = { rows: [], lit: new Set(), moved: false, lx: 0, ly: 0, hue: 0 };
+    const TR = { rows: [], lit: new Set(), moved: false, lx: 0, ly: 0, hue: 0, dirty: true };
     if (!reduce) {
       const by = new Map();
       document.querySelectorAll('.name, .desc, .links a, footer nav a').forEach(el => {
@@ -1742,10 +1757,18 @@
         const x0 = far ? x1 : TR.lx, y0 = far ? y1 : TR.ly;
         TR.lx = x1; TR.ly = y1; TR.hue += Math.min(d, 60) * .5;
         const loX = Math.min(x0, x1) - R, hiX = Math.max(x0, x1) + R, loY = Math.min(y0, y1) - R, hiY = Math.max(y0, y1) + R;
+        if (TR.dirty) {                                   // where every letter sits on the page; only scrolling moves them after that
+          TR.dirty = false; const ox = scrollX, oy = scrollY;
+          for (const row of TR.rows) {
+            const rr = row.el.getBoundingClientRect(); row.l = rr.left + ox; row.r = rr.right + ox; row.t = rr.top + oy; row.b = rr.bottom + oy;
+            for (const c of row.chars) { const b = c.el.getBoundingClientRect(); c.px = (b.left + b.right) / 2 + ox; c.py = (b.top + b.bottom) / 2 + oy; }
+          }
+        }
+        const sx = scrollX, sy = scrollY;
         for (const row of TR.rows) {
-          const rr = row.el.getBoundingClientRect(); if (rr.bottom < loY || rr.top > hiY || rr.right < loX || rr.left > hiX) continue;
+          if (row.b - sy < loY || row.t - sy > hiY || row.r - sx < loX || row.l - sx > hiX) continue;
           for (const c of row.chars) {
-            const b = c.el.getBoundingClientRect(), cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+            const cx = c.px - sx, cy = c.py - sy;
             if (cx < loX || cx > hiX || cy < loY || cy > hiY) continue;
             for (let i = 1; i <= n; i++) {
               const t = i / n, dx = cx - (x0 + (x1 - x0) * t), dy = cy - (y0 + (y1 - y0) * t);

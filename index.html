@@ -231,6 +231,10 @@
     const BURSTS = []; let grab = null;
     // Wind: tipping a phone is gravity (gx, gy), and scrolling sends a gust (sv). Everything that drifts leans with it.
     const WND = { x: 0, y: 0, gx: 0, gy: 0, sv: 0, sy: 0 };
+    // Pinch: PZ zooms the field about the fingers and springs back after; NS stretches the name and lets it wobble home.
+    const PZ = { z: 1, v: 0, on: false, x: 0, y: 0, d0: 1, z0: 1, mark: false, hold: 0, dx0: 1, dy0: 1 };
+    const NS = { x: 1, y: 1, vx: 0, vy: 0, hold: 0 };
+    const clampZ = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
     function generate(seed) {
       // Mix the seed so neighbouring seeds give unrelated fields.
@@ -565,7 +569,7 @@
       const q = G.at, px = M.a * (M.x / W - .5) * .5, py = M.a * (M.y / H - .5) * .5;   // the pointer bends the formula
       G.kick = (G.kick || 0) * Math.pow(.985, k);   // a click knocks the formula off course; it finds its way back
       const a = q.a + Math.sin(t * .00011) * .12 + px * (M.down ? 2.5 : 1) + Math.sin(t * .003) * G.kick, b = q.b + Math.cos(t * .00009) * .12 + py * (M.down ? 2.5 : 1) + Math.cos(t * .0023) * G.kick, c = q.c, d = q.d;
-      const S = Math.min(W * .46 / (1 + Math.abs(c)), H * .24 / (1 + Math.abs(d))), ox = W / 2 + WND.x * 40, oy = H * .3 + WND.y * 40;
+      const S = Math.min(W * .46 / (1 + Math.abs(c)), H * .24 / (1 + Math.abs(d))) * PZ.z, ox = W / 2 + WND.x * 40, oy = H * .3 + WND.y * 40;
       for (let g = 0; g < NB; g++) {
         ctx.fillStyle = styles[g]; ctx.beginPath();
         for (const p of groups[g]) for (let i = 0; i < 2; i++) {
@@ -675,7 +679,7 @@
           const x = pts[i], y = pts[i + 1]; let ex = 0, ey = 0;
           for (const l of ps) { const dx = x - l.cx, dy = y - l.cy, r2 = dx * dx + dy * dy + 300; ex += l.q * dx / r2; ey += l.q * dy / r2; }
           if (M.a > .05) { const dx = x - M.x, dy = y - M.y, r2 = dx * dx + dy * dy + 300, q = g.spin * 1.6 * M.a; ex += q * dx / r2; ey += q * dy / r2; }   // the pointer is a magnet
-          const len = Math.hypot(ex, ey) || 1, ux = ex / len * 7, uy = ey / len * 7;
+          const len = Math.hypot(ex, ey) || 1, ux = ex / len * 7 * PZ.z, uy = ey / len * 7 * PZ.z;
           ctx.moveTo(x - ux, y - uy); ctx.lineTo(x + ux, y + uy);
         }
         ctx.stroke();
@@ -698,7 +702,13 @@
         lut[i] = 255 << 24 | c[2] << 16 | c[1] << 8 | c[0];
       }
     }
-    const blit = () => { octx.putImageData(img, 0, 0); ctx.drawImage(oc, -pad * cs, -pad * cs, cw * cs, ch * cs); };
+    const blit = () => {
+      octx.putImageData(img, 0, 0);
+      if (PZ.z === 1) { ctx.drawImage(oc, -pad * cs, -pad * cs, cw * cs, ch * cs); return; }
+      if (PZ.z < 1) { ctx.fillStyle = '#07080a'; ctx.fillRect(0, 0, W, H); }
+      ctx.save(); ctx.translate(PZ.x, PZ.y); ctx.scale(PZ.z, PZ.z); ctx.translate(-PZ.x, -PZ.y);
+      ctx.drawImage(oc, -pad * cs, -pad * cs, cw * cs, ch * cs); ctx.restore();
+    };
 
     // Coral (Gray–Scott reaction–diffusion): two chemicals, one feeding on the other.
     function coral(t, k) {
@@ -928,7 +938,7 @@
       if (M.down && !grab) M.ta = 1.4;                    // held down: a much stronger hand
       const sv = scrollY - WND.sy; WND.sy = scrollY; WND.sv += (sv - WND.sv) * .25; if (Math.abs(WND.sv) < .01) WND.sv = 0;
       WND.x = WND.gx; WND.y = WND.gy - Math.max(-3, Math.min(3, WND.sv * .08));
-      lean();
+      pinchTick(k); lean();
       M.a += (M.ta - M.a) * .1;
       if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`; ctx.fillRect(0, 0, W, H); }
       step(now - t0, k);
@@ -1284,8 +1294,29 @@
 
     // The name floats a little against the tilt, and leans into a fast scroll.
     let leanKey = '';
+    function pinchTick(k) {
+      const zp = PZ.z;
+      if (PZ.on || PZ.hold > 0) PZ.hold -= k;
+      else { PZ.v = (PZ.v + (1 - PZ.z) * .06 * k) * .86; PZ.z += PZ.v * k; if (Math.abs(PZ.z - 1) < .002 && Math.abs(PZ.v) < .002) { PZ.z = 1; PZ.v = 0; } }
+      const dz = PZ.z / zp;                           // whatever moves by position is carried out or in with the zoom
+      if (dz !== 1) {
+        for (const p of parts) { p.x = PZ.x + (p.x - PZ.x) * dz; p.y = PZ.y + (p.y - PZ.y) * dz; }
+        for (const h of G.hunters || []) { h.x = PZ.x + (h.x - PZ.x) * dz; h.y = PZ.y + (h.y - PZ.y) * dz; }
+      }
+      if ((PZ.on && PZ.mark) || NS.hold > 0) NS.hold -= k;
+      else if (NS.x !== 1 || NS.y !== 1) {           // let go, the name wobbles back like jelly
+        NS.vx = (NS.vx + (1 - NS.x) * .16 * k) * .8; NS.vy = (NS.vy + (1 - NS.y) * .16 * k) * .8; NS.x += NS.vx * k; NS.y += NS.vy * k;
+        if (Math.abs(NS.x - 1) + Math.abs(NS.y - 1) + Math.abs(NS.vx) + Math.abs(NS.vy) < .002) { NS.x = NS.y = 1; NS.vx = NS.vy = 0; }
+      }
+    }
+    // Stretch the name about its own middle.
+    function nameOrigin() {
+      const r = mark.getBoundingClientRect(), h = header.getBoundingClientRect();
+      header.style.transformOrigin = `${(r.left + r.width / 2 - h.left).toFixed(0)}px ${(r.top + r.height / 2 - h.top).toFixed(0)}px`;
+    }
+
     function lean() {
-      const sk = Math.max(-4, Math.min(4, WND.sv * .12)), key = `translate(${(-WND.gx * 4).toFixed(1)}px, ${(-WND.gy * 6).toFixed(1)}px) skewY(${sk.toFixed(2)}deg)`;
+      const sk = Math.max(-4, Math.min(4, WND.sv * .12)), key = `translate(${(-WND.gx * 4).toFixed(1)}px, ${(-WND.gy * 6).toFixed(1)}px) skewY(${sk.toFixed(2)}deg)` + (NS.x !== 1 || NS.y !== 1 ? ` scale(${NS.x.toFixed(3)}, ${NS.y.toFixed(3)})` : '');
       if (key !== leanKey) { leanKey = key; header.style.transform = key; }
     }
 
@@ -1755,20 +1786,59 @@
 
     // As the list scrolls up over the field, dim the field so the text stays readable.
     const veil = document.querySelector('.veil');
-    const dim = () => veil.style.setProperty('--dim', Math.min(.84, scrollY / (innerHeight * .5) * .84).toFixed(2));
+    // On the first screen two fingers belong to the field (pinch it), further down they zoom the page as usual.
+    const dim = () => {
+      veil.style.setProperty('--dim', Math.min(.84, scrollY / (innerHeight * .5) * .84).toFixed(2));
+      const ta = scrollY < innerHeight * .6 ? 'pan-y' : 'auto'; if (cv.style.touchAction !== ta) cv.style.touchAction = ta;
+    };
     addEventListener('scroll', dim, { passive: true }); dim();
 
     // Click: the field or the name reacts. Hold and drag: steer it, or carry a mass or a pole about. R rolls a new one.
+    const fingers = new Map();
+    const spread = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dx: Math.abs(a.x - b.x), dy: Math.abs(a.y - b.y), d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
     cv.addEventListener('pointerdown', e => {
       if (e.button > 0) return;
       if (e.pointerType === 'mouse') e.preventDefault();   // a drag shouldn't select the page's text
       const x = e.clientX, y = e.clientY;
+      if (e.pointerType === 'touch') {
+        fingers.set(e.pointerId, { x, y });
+        if (fingers.size === 2 && !reduce) {          // a second finger turns the touch into a pinch
+          const s = spread(); M.down = false; grab = null;
+          Object.assign(PZ, { on: true, mark: onMark(s.x, s.y), x: s.x, y: s.y, d0: s.d, z0: PZ.z, dx0: Math.max(40, s.dx), dy0: Math.max(40, s.dy), v: 0 });
+          if (PZ.mark) { nameOrigin(); NS.vx = NS.vy = 0; NS.x0 = NS.x; NS.y0 = NS.y; }
+          wake(); pluck(3, .4, 0); return;
+        }
+        if (fingers.size > 2) return;
+      }
       M.down = true; M.tx = M.x = x; M.ty = M.y = y; M.inside = true; M.ta = 1;
       if (onMark(x, y)) markPoke(x, y);
       else if (!reduce) { grab = pickUp(x, y); if (!grab) poke(x, y); }
     });
-    addEventListener('pointermove', e => { if (grab) { grab.x = e.clientX / W; grab.y = e.clientY / H; } }, { passive: true });
-    const release = () => { M.down = false; grab = null; };
+    addEventListener('pointermove', e => {
+      if (grab) { grab.x = e.clientX / W; grab.y = e.clientY / H; }
+      if (!fingers.has(e.pointerId)) return;
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!PZ.on || fingers.size < 2) return;
+      const s = spread();
+      if (PZ.mark) { NS.x = clampZ(NS.x0 * s.dx / PZ.dx0, .4, 2.6); NS.y = clampZ(NS.y0 * Math.max(40, s.dy) / PZ.dy0, .4, 2.6); }
+      else { PZ.x = s.x; PZ.y = s.y; PZ.z = clampZ(PZ.z0 * s.d / PZ.d0, .35, 3); }
+    }, { passive: true });
+    const release = e => {
+      M.down = false; grab = null;
+      if (e && e.pointerId !== undefined) fingers.delete(e.pointerId); else fingers.clear();
+      if (PZ.on && fingers.size < 2) {               // let go of a pinch: a note for how far it went
+        PZ.on = false; const z = PZ.mark ? Math.max(NS.x, NS.y) : PZ.z;
+        pluck(Math.max(0, Math.min(14, 5 + Math.round(Math.log2(z) * 5))), .5, 0);
+      }
+    };
+    // A trackpad pinch arrives as a wheel event with ctrl held. On the first screen it plays with the field or the name.
+    addEventListener('wheel', e => {
+      if (!e.ctrlKey || reduce || scrollY > innerHeight * .6) return;
+      e.preventDefault();
+      const f = Math.exp(-e.deltaY * .01);
+      if (onMark(e.clientX, e.clientY)) { if (NS.x === 1 && NS.y === 1) nameOrigin(); NS.x = clampZ(NS.x * f, .4, 2.6); NS.y = clampZ(NS.y * f, .4, 2.6); NS.vx = NS.vy = 0; NS.hold = 8; }
+      else { PZ.x = e.clientX; PZ.y = e.clientY; PZ.z = clampZ(PZ.z * f, .35, 3); PZ.v = 0; PZ.hold = 8; }
+    }, { passive: false });
 
     // Tilt. The reading is turned to match the screen's rotation, and measured from how the phone has been
     // held lately, so holding it still at any angle comes to rest and only tipping it moves things.

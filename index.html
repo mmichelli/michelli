@@ -61,6 +61,9 @@
     h1 { white-space: nowrap; }
     h1 span { display: inline-block; transform-origin: 50% 85%; will-change: transform; }
     #markfx { position: absolute; display: none; pointer-events: none; }
+    /* A soft pool of dark behind the name, so it reads over any field. */
+    h1::before { content: ""; position: absolute; inset: -18% -8%; z-index: -1; pointer-events: none;
+      background: radial-gradient(closest-side, rgba(7, 8, 10, .62), rgba(7, 8, 10, .3) 60%, rgba(7, 8, 10, 0)); }
 
     h2 { font: 400 .7rem/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); padding: 1.1rem 0; }
     ol { list-style: none; counter-reset: n; border-bottom: 1px solid var(--line); }
@@ -95,7 +98,7 @@
     footer nav { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
     footer a { color: inherit; text-decoration: none; transition: color .25s; }
     footer a:hover, #snd:hover { color: var(--accent); }
-    #grid { position: relative; z-index: 2; display: block; width: 100%; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+    #grid { position: relative; z-index: 2; display: block; width: 100%; margin-top: clamp(1.5rem, 4vw, 3rem); cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
     #snd { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; transition: color .25s; }
     #snd[aria-pressed="false"] { text-decoration: line-through; opacity: .6; }
     @media (prefers-reduced-motion: reduce) { h1, li, .name, .links a, .links a::after { transition: none; } }
@@ -223,7 +226,11 @@
     let ACC = '#5ee0b8';
     let G, C, W, H, dpr, parts = [], groups = [], styles = [], t0 = 0, raf, last = 0;
     // Pointer state: smoothed position, velocity, and how "present" it is (a).
-    const M = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, a: 0, ta: 0, r: 170 };
+    const M = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, a: 0, ta: 0, r: 170, down: false };
+    // Clicks send out rings through the field; while held, the pointer is stronger, and some things can be picked up.
+    const BURSTS = []; let grab = null;
+    // Wind: tipping a phone is gravity (gx, gy), and scrolling sends a gust (sv). Everything that drifts leans with it.
+    const WND = { x: 0, y: 0, gx: 0, gy: 0, sv: 0, sy: 0 };
 
     function generate(seed) {
       // Mix the seed so neighbouring seeds give unrelated fields.
@@ -265,7 +272,7 @@
           f1: (.2 + rand() * .5) / 1000, f2: (.2 + rand() * .5) / 1000, ph: rand() * 6.283 }))
       });
       if (type === 'slime') Object.assign(g, {       // Jeff Jones' Physarum model: sense, turn, move, deposit
-        sa: .35 + rand() * .35, sd: 7 + rand() * 8, ta: .3 + rand() * .4, decay: .84 + rand() * .07
+        food: [], sa: .35 + rand() * .35, sd: 7 + rand() * 8, ta: .3 + rand() * .4, decay: .84 + rand() * .07
       });
       if (type === 'fireflies') Object.assign(g, { R: 110 + rand() * 80, eps: .05 + rand() * .07, period: 1300 + rand() * 900 });
       if (type === 'attractor') {                    // Clifford attractor; keep only parameters that are chaotic
@@ -339,7 +346,7 @@
         }
       }
       const len = Math.hypot(vx, vy) || 1;
-      V[0] = vx / len * boost; V[1] = vy / len * boost;
+      V[0] = vx / len * boost + WND.x * .9; V[1] = vy / len * boost + WND.y * .9;
     }
 
     const GM = 260;
@@ -406,7 +413,7 @@
     function agents(t, k) {
       const g = G, n = parts.length, R = g.R, R2 = R * R, S2 = R2 * .2;
       const cols = Math.ceil(W / R) + 1, rows = Math.ceil(H / R) + 1;
-      const vmax = g.speed * 1.5, vmin = g.speed * .7, swarm = g.type === 'swarm';
+      const vmax = g.speed * (BURSTS.length ? 2.4 : 1.5), vmin = g.speed * .7, swarm = g.type === 'swarm';
       k *= g.pace;
       if (!head || head.length !== cols * rows) head = new Int32Array(cols * rows);
       if (!next || next.length !== n) next = new Int32Array(n);
@@ -445,15 +452,20 @@
           const ex = tx - p.x, ey = ty - p.y, d = Math.hypot(ex, ey) + 1;
           vx += ex / d * pull * Math.min(1, d / 40); vy += ey / d * pull * Math.min(1, d / 40);
         } else if (M.a > .01) {
-          // The pointer is a hawk: the flock scatters from it, harder when it moves.
-          const ex = p.x - M.x, ey = p.y - M.y, d = Math.hypot(ex, ey) + 1;
-          const f = M.a * Math.exp(-(d * d) / (M.r * M.r * 1.6));
-          vx += ex / d * f * .9 + M.vx * f * .02; vy += ey / d * f * .9 + M.vy * f * .02;
+          // The pointer is a hawk: the flock scatters from it, harder when it moves. Held down, it is a leader instead.
+          const ex = p.x - M.x, ey = p.y - M.y, d = Math.hypot(ex, ey) + 1, lead = M.down ? -.5 : 1;
+          const f = M.a * Math.exp(-(d * d) / (M.r * M.r * (M.down ? 5 : 1.6)));
+          vx += ex / d * f * .9 * lead + M.vx * f * .02; vy += ey / d * f * .9 * lead + M.vy * f * .02;
+        }
+        for (const b of BURSTS) if (b.r < b.R * .6) {   // a click is a hawk diving
+          const ex = p.x - b.x, ey = p.y - b.y, d = Math.hypot(ex, ey) + 1;
+          if (d < b.r + 90) { const f = (1 - b.r / (b.R * .6)) * 2.4; vx += ex / d * f; vy += ey / d * f; }
         }
         for (const h of g.hunters) {
           const ex = p.x - h.x, ey = p.y - h.y, d = Math.hypot(ex, ey) + 1;
           if (d < 120) { const f = (1 - d / 120) * 1.4; vx += ex / d * f; vy += ey / d * f; }
         }
+        vx += WND.x * .08; vy += WND.y * .08;
         const sp = Math.hypot(vx, vy) || 1, cl = sp > vmax ? vmax / sp : sp < vmin ? vmin / sp : 1;
         p.nx = vx * cl; p.ny = vy * cl;
       }
@@ -506,6 +518,12 @@
         }
         ctx.stroke();
       }
+      for (let i = G.food.length - 1; i >= 0; i--) {   // clicked food lasts a while
+        const f = G.food[i], cx = f.x / GS | 0, cy = f.y / GS | 0;
+        for (let y = cy - 3; y <= cy + 3; y++) for (let x = cx - 3; x <= cx + 3; x++)
+          if (x > 0 && y > 0 && x < gw - 1 && y < gh - 1 && (x - cx) ** 2 + (y - cy) ** 2 < 10) trail[x + gw * y] += 2.5;
+        if (--f.life < 0) G.food.splice(i, 1);
+      }
       if (M.a > .05) {                                // the pointer is food
         const cx = M.x / GS | 0, cy = M.y / GS | 0;
         for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++)
@@ -523,7 +541,7 @@
       const g = G, dt = k * 16.667, R2 = g.R * g.R, stir = Math.hypot(M.vx, M.vy) > 1.5 && M.a > .3;
       flashed.length = 0;
       for (const p of parts) {
-        vel(p.x, p.y, t); p.x += V[0] * .28 * k; p.y += V[1] * .28 * k; wrap(p);
+        vel(p.x, p.y, t); p.x += V[0] * .28 * k; p.y += V[1] * .28 * k; shock(p, k); wrap(p);
         p.ph += p.w * dt; p.f *= Math.pow(.9, k);
         if (stir && Math.random() < .08 && (p.x - M.x) ** 2 + (p.y - M.y) ** 2 < M.r * M.r) p.ph = 1;   // a moving pointer startles them
         if (p.ph >= 1) { p.ph = 0; p.f = 1; flashed.push(p); }
@@ -545,8 +563,9 @@
     // Strange attractor (Clifford): one tiny formula, applied over and over to every point.
     function attractor(t, k) {
       const q = G.at, px = M.a * (M.x / W - .5) * .5, py = M.a * (M.y / H - .5) * .5;   // the pointer bends the formula
-      const a = q.a + Math.sin(t * .00011) * .12 + px, b = q.b + Math.cos(t * .00009) * .12 + py, c = q.c, d = q.d;
-      const S = Math.min(W * .46 / (1 + Math.abs(c)), H * .36 / (1 + Math.abs(d))), ox = W / 2, oy = H * .38;
+      G.kick = (G.kick || 0) * Math.pow(.985, k);   // a click knocks the formula off course; it finds its way back
+      const a = q.a + Math.sin(t * .00011) * .12 + px * (M.down ? 2.5 : 1) + Math.sin(t * .003) * G.kick, b = q.b + Math.cos(t * .00009) * .12 + py * (M.down ? 2.5 : 1) + Math.cos(t * .0023) * G.kick, c = q.c, d = q.d;
+      const S = Math.min(W * .46 / (1 + Math.abs(c)), H * .24 / (1 + Math.abs(d))), ox = W / 2 + WND.x * 40, oy = H * .3 + WND.y * 40;
       for (let g = 0; g < NB; g++) {
         ctx.fillStyle = styles[g]; ctx.beginPath();
         for (const p of groups[g]) for (let i = 0; i < 2; i++) {
@@ -573,7 +592,7 @@
             const ex = M.x - p.x, ey = M.y - p.y, r2 = ex * ex + ey * ey + 900, f = GM * 1.3 * M.a / (r2 * Math.sqrt(r2));
             ax += ex * f; ay += ey * f;
           }
-          p.vx += ax * k; p.vy += ay * k;
+          p.vx += (ax + WND.x * .012) * k; p.vy += (ay + WND.y * .012) * k;
           ctx.moveTo(p.x, p.y); p.x += p.vx * k; p.y += p.vy * k; ctx.lineTo(p.x, p.y);
           if (--p.life < 0 || p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 200) spawn(p);
         }
@@ -607,10 +626,10 @@
               fx += ex / dist * f; fy += ey / dist * f;
             }
         if (M.a > .01) {
-          const ex = p.x - M.x, ey = p.y - M.y, d = Math.hypot(ex, ey) + 1, f = M.a * Math.exp(-(d * d) / (M.r * M.r)) * 2.5;
+          const ex = p.x - M.x, ey = p.y - M.y, d = Math.hypot(ex, ey) + 1, f = M.a * Math.exp(-(d * d) / (M.r * M.r * (M.down ? 3 : 1))) * (M.down ? -.9 : 2.5);
           fx += ex / d * f; fy += ey / d * f;
         }
-        p.nx = (p.vx + fx * .22) * .86; p.ny = (p.vy + fy * .22) * .86;
+        p.nx = (p.vx + fx * .22 + WND.x * .12) * .86; p.ny = (p.vy + fy * .22 + WND.y * .12) * .86;
       }
       ctx.lineWidth = C.lw; ctx.lineCap = 'round';
       for (let b = 0; b < g.K; b++) {
@@ -626,7 +645,7 @@
 
     // Chladni figures: sand on a vibrating plate hops about until it lands where the plate is still.
     function chladni(t, k) {
-      const g = G, md = g.modes[Math.floor(t / g.hold) % g.modes.length], n = md[0] * Math.PI / W, m = md[1] * Math.PI / H,
+      const g = G, md = g.modes[(Math.floor(t / g.hold) + (g.shift || 0)) % g.modes.length], n = md[0] * Math.PI / W, m = md[1] * Math.PI / H,
         n2 = md[1] * Math.PI / W, m2 = md[0] * Math.PI / H, r2 = M.r * M.r;
       for (let b = 0; b < NB; b++) {
         ctx.fillStyle = styles[b]; ctx.beginPath();
@@ -634,7 +653,8 @@
           let amp = Math.abs(Math.cos(n * p.x) * Math.cos(m * p.y) - g.sgn * Math.cos(n2 * p.x) * Math.cos(m2 * p.y));
           if (M.a > .05) amp += M.a * 1.6 * Math.exp(-((p.x - M.x) ** 2 + (p.y - M.y) ** 2) / r2);   // the pointer shakes the plate
           const st = (.25 + amp * 7) * k, an = Math.random() * 6.283;
-          p.x += Math.cos(an) * st; p.y += Math.sin(an) * st;
+          p.x += Math.cos(an) * st; p.y += Math.sin(an) * st; shock(p, k);
+          p.x += WND.x * 1.5 * k; p.y += WND.y * 1.5 * k;
           if (p.x < 0) p.x = -p.x; else if (p.x > W) p.x = 2 * W - p.x;
           if (p.y < 0) p.y = -p.y; else if (p.y > H) p.y = 2 * H - p.y;
           ctx.rect(p.x, p.y, 1.7, 1.7);
@@ -764,7 +784,7 @@
         p.e = Math.min(1, (p.e + Math.hypot(p.vx, p.vy) * .02 * k) * dim);
         if (Math.random() < .0003) p.e = Math.max(p.e, .5);          // a stray twinkle now and then
         p.vx *= damp; p.vy *= damp;
-        p.x += (p.vx + V[0] * .12) * k; p.y += (p.vy + V[1] * .12) * k; wrap(p);
+        p.x += (p.vx + V[0] * .12) * k; p.y += (p.vy + V[1] * .12) * k; shock(p, k); wrap(p);
         if (p.e > .04) LV[Math.min(4, p.e * 5 | 0)].push(p.x, p.y);
       }
       ctx.globalCompositeOperation = 'lighter';
@@ -839,12 +859,61 @@
         for (const p of groups[b]) {
           ctx.moveTo(p.x, p.y);
           vel(p.x, p.y, t);
-          p.x += V[0] * d; p.y += V[1] * d;
+          p.x += V[0] * d; p.y += V[1] * d; shock(p, k);
           ctx.lineTo(p.x, p.y);
           if (--p.life < 0 || p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) spawn(p);
         }
         ctx.stroke();
       }
+    }
+
+    // A ring of push travelling out from a click, for the things that move by position alone.
+    function shock(p, k) {
+      for (const b of BURSTS) {
+        const ex = p.x - b.x, ey = p.y - b.y, d = Math.hypot(ex, ey) + .1, w = d - b.r;
+        if (w > -46 && w < 10) { const f = (1 - b.r / b.R) * (1 + w / 46) * 6 * k; p.x += ex / d * f; p.y += ey / d * f; }
+      }
+    }
+    const add = (arr, item, cap) => { if (arr.k0 === undefined) arr.k0 = arr.length; arr.push(item); if (arr.length > cap) arr.splice(arr.k0, 1); };
+    const near = (arr, x, y, R) => { let best = null, bd = R * R; for (const o of arr) { const d = (o.cx ?? o.x * W) - x, e = (o.cy ?? o.y * H) - y; if (d * d + e * e < bd) { bd = d * d + e * e; best = o; } } return best; };
+    const disc = (A, cx, cy, r, fn) => { for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if (x > 0 && y > 0 && x < cw - 1 && y < ch - 1 && (x - cx) ** 2 + (y - cy) ** 2 <= r * r) fn(x + cw * y); };
+    const push = (x, y, R, s, light) => { for (const p of parts) { const ex = p.x - x, ey = p.y - y, d = Math.hypot(ex, ey) + 1; if (d < R) { const f = (1 - d / R) ** 2 * s; p.vx += ex / d * f; p.vy += ey / d * f; if (light) p.e = Math.max(p.e, 1 - d / R); } } };
+
+    // What a click does depends on the world it lands in.
+    function poke(x, y) {
+      const g = G, R = Math.min(W, H) * .5, cx = (x / cs | 0) + pad, cy = (y / cs | 0) + pad;
+      if (g.type !== 'ants') BURSTS.push({ x, y, r: 0, R });
+      wake(); const nt = Math.max(0, Math.min(9, (1 - y / H) * 10 | 0)), pan = x / W * 1.4 - .7; pluck(nt, .7, pan); pluck(nt + 2, .35, pan, .14);
+      switch (g.type) {
+        case 'vortices': add(g.cores, { x: x / W, y: y / H, s: g.cores.length % 2 ? 1 : -1, r: .08 + Math.random() * .1 }, 12); break;   // a new eddy
+        case 'swarm': {                                // a new lamp, and the insects nearest it fly over
+          add(g.lights, { x: x / W, y: y / H, ax: .02, ay: .02, f1: .0004, f2: .0005, ph: 0 }, 10);
+          const li = g.lights.length - 1; for (const p of parts) if (Math.hypot(p.x - x, p.y - y) < R * .7) p.li = li; break;
+        }
+        case 'slime': g.food.push({ x, y, life: 300 }); break;
+        case 'fireflies': for (const p of parts) if (Math.hypot(p.x - x, p.y - y) < R * .55) p.ph = 1; break;   // they all flash at once, and start to sync
+        case 'attractor': g.kick = .9; for (const p of parts) if (Math.random() < .5) { p.ax = Math.random() * 2 - 1; p.ay = Math.random() * 2 - 1; } break;
+        case 'orbits': {                               // a new mass, with a fresh ring of things falling round it
+          const m = { x: x / W, y: y / H, m: .6 + Math.random() * .6, s: Math.random() < .5 ? -1 : 1 }; add(g.masses, m, g.masses.k0 === undefined ? g.masses.length + 3 : g.masses.k0 + 3);
+          for (const p of parts) if (Math.random() < .14) { const r = 30 + Math.random() * 140, an = Math.random() * 6.283, v = Math.sqrt(GM * m.m / r);
+            p.x = x + Math.cos(an) * r; p.y = y + Math.sin(an) * r; p.vx = -Math.sin(an) * v * m.s; p.vy = Math.cos(an) * v * m.s; p.life = 500 + Math.random() * 900; }
+          break;
+        }
+        case 'life': push(x, y, R * .8, 9); break;
+        case 'ants': for (let i = 0; i < 3; i++) add(g.ants, { x: Math.min(cw - 1, x / cs | 0), y: Math.min(ch - 1, y / cs | 0), d: i }, 30); break;
+        case 'chladni': g.shift = (g.shift || 0) + 1; break;   // the next note
+        case 'coral': disc(B1, cx, cy, 7, i => { B1[i] = .9; A1[i] = .4; }); break;
+        case 'spirals': disc(S1, cx, cy, 12, i => { S1[i] = Math.random() * g.N | 0; }); break;
+        case 'filings': add(g.poles, { x: x / W, y: y / H, q: g.poles.length % 2 ? 1 : -1, ax: 0, ay: 0, f1: 0, f2: 0, ph: 0 }, (g.poles.k0 ?? g.poles.length) + 5); break;
+        case 'plankton': push(x, y, R * .7, 7, true); break;
+        case 'ripples': disc(A1, cx, cy, 3, i => { A1[i] += 7; }); break;
+      }
+    }
+    // Pressing on a mass or a magnetic pole picks it up.
+    function pickUp(x, y) {
+      if (G.type === 'orbits') return near(G.masses, x, y, 70);
+      if (G.type === 'filings') { const p = near(G.poles, x, y, 70); if (p) { p.ax = p.ay = 0; } return p; }
+      return null;
     }
 
     function frame(now) {
@@ -856,9 +925,19 @@
       M.x += (M.tx - M.x) * .18; M.y += (M.ty - M.y) * .18;
       M.vx += ((M.x - px) - M.vx) * .2; M.vy += ((M.y - py) - M.vy) * .2;
       M.ta = Math.max(M.ta * .985, M.inside ? .45 : 0);   // settles to a gentle pull while resting
+      if (M.down && !grab) M.ta = 1.4;                    // held down: a much stronger hand
+      const sv = scrollY - WND.sy; WND.sy = scrollY; WND.sv += (sv - WND.sv) * .25; if (Math.abs(WND.sv) < .01) WND.sv = 0;
+      WND.x = WND.gx; WND.y = WND.gy - Math.max(-3, Math.min(3, WND.sv * .08));
+      lean();
       M.a += (M.ta - M.a) * .1;
       if (!C.nofade) { ctx.fillStyle = `rgba(7,8,10,${G.fade * C.fm + C.fa})`; ctx.fillRect(0, 0, W, H); }
       step(now - t0, k);
+      for (let i = BURSTS.length - 1; i >= 0; i--) {
+        const b = BURSTS[i]; b.r += 8 * k;
+        if (b.r > b.R) { BURSTS.splice(i, 1); continue; }
+        ctx.globalAlpha = (1 - b.r / b.R) * .55; ctx.strokeStyle = ACC; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 6.283); ctx.stroke(); ctx.globalAlpha = 1;
+      }
       markTick(); trailTick(); seqTick(now);
     }
 
@@ -875,6 +954,10 @@
     const letters = [...mark.children].map(el => ({ el, x: 0, y: 0, vx: 0, vy: 0, r: 0, w: 0, last: -1, ck: 0 }));
     const MODES = ['flex', 'jelly', 'taffy', 'dance', 'scatter', 'mosaic', 'ascii', 'glitch', 'grow', 'halftone', 'schotter', 'lines', 'bars'];
     const CANVAS = new Set(MODES.slice(4));
+    const THIN = new Set(['ascii', 'lines', 'grow', 'halftone', 'scatter', 'schotter']);
+    const BUSY = new Set(['coral', 'spirals', 'chladni', 'slime', 'filings', 'ripples', 'ants']);
+    const header = mark.parentNode;
+    const FULL = new Set(['lines', 'bars', 'glitch', 'schotter', 'mosaic', 'grow']);
     const INK = '#eceef2', frac = v => v - Math.floor(v);
     let MK = { mode: 'none' }, dots = [], awake = 0;
 
@@ -927,7 +1010,11 @@
 
     function setMark(h) {
       const D0 = 75 + (h >>> 12) % 26;
-      const mode = reduce ? 'none' : MODES[(h >>> 20) % MODES.length];
+      // Fine-grained treatments get lost on fields that fill the screen with texture, and the big
+      // edge-to-edge ones crowd the attractor; each field draws only from the treatments that sit well on it.
+      const pool = MODES.filter(m => !(BUSY.has(G.type) && THIN.has(m)) && !(G.type === 'attractor' && FULL.has(m)));
+      const mode = reduce ? 'none' : pool[(h >>> 20) % pool.length];
+      header.style.filter = G.pal.sat ? '' : 'saturate(.15)';   // a grey field keeps a grey name
       const W0 = CANVAS.has(mode) ? 430 + h % 340 : 230 + h % 540;   // the drawn modes need some weight to stay readable
       MK = { mode, W0, D0, wave: -2, id: h, hi: -1 };
       tune(h);
@@ -945,8 +1032,8 @@
 
     // The name is as big as the screen allows. Most treatments start at the column's left edge and run
     // to the right edge of the window; the ones in FULL break out and span the whole window.
-    const FULL = new Set(['lines', 'bars', 'glitch', 'schotter', 'mosaic', 'grow']);
     function fit() {
+      header.style.transform = ''; leanKey = '';
       const full = FULL.has(MK.mode), VW = document.documentElement.clientWidth, edge = Math.max(10, VW * .016);
       mark.style.transition = 'none'; mark.style.marginLeft = ''; mark.style.fontSize = '100px';
       const width = () => { let w = 0; for (const l of letters) w += l.el.offsetWidth; return w; };
@@ -1195,10 +1282,42 @@
       }
     };
 
+    // The name floats a little against the tilt, and leans into a fast scroll.
+    let leanKey = '';
+    function lean() {
+      const sk = Math.max(-4, Math.min(4, WND.sv * .12)), key = `translate(${(-WND.gx * 4).toFixed(1)}px, ${(-WND.gy * 6).toFixed(1)}px) skewY(${sk.toFixed(2)}deg)`;
+      if (key !== leanKey) { leanKey = key; header.style.transform = key; }
+    }
+
+    // Clicking the name sets off a blast from where it was hit, and plays a run up from that letter.
+    const onMark = (x, y) => { const r = mark.getBoundingClientRect(), e = r.height * .15; return MK.mode !== 'none' && x > r.left - e && x < r.right + e && y > r.top - e && y < r.bottom + e; };
+    function markPoke(x, y) {
+      const m = MK, r = mark.getBoundingClientRect(), fs = r.height / .8;
+      let hi = 0; for (let i = 0; i < letters.length; i++) if (x >= r.left + letters[i].el.offsetLeft) hi = i;
+      wake(); for (let j = 0; j < 5; j++) pluck(hi + j * 2, .55 - j * .07, x / innerWidth * 1.4 - .7, j * .07);
+      m.boom = { x, y, t: 0 };
+      if (m.mode === 'flex') m.wave = hi - 1.5;
+      for (let i = 0; i < letters.length; i++) {
+        const l = letters[i], dx = r.left + l.el.offsetLeft + l.el.offsetWidth / 2 - x, dy = r.top + r.height * .55 - y, d = Math.hypot(dx, dy) + 1, f = Math.max(0, 1 - d / (fs * 2.2));
+        if (m.mode === 'dance') l.w = 1 + f;
+        else if (m.mode === 'taffy') l.vy -= .5 * f;
+        else if (!CANVAS.has(m.mode)) { l.vx += dx / d * f * 38; l.vy += dy / d * f * 38 - f * 12; }
+      }
+      if (m.mode === 'scatter' && m.g) {
+        const lx = x - r.left + m.P, ly = y - r.top + m.P, R = fs * 1.6;
+        for (const d of dots) { const ex = d.x - lx, ey = d.y - ly, dist = Math.hypot(ex, ey) + .01; if (dist < R) { const f = 1 - dist / R; d.vx += ex / dist * f * 26; d.vy += ey / dist * f * 26; } }
+        awake = 160;
+      }
+    }
+
     function markTick() {
       const m = MK; if (m.mode === 'none') return;
       const r = mark.getBoundingClientRect(); if (r.bottom < -150 || r.top > innerHeight + 150) return;
-      const px = M.tx, py = M.ty, on = M.inside, fs = r.height / .8, T = performance.now() / 1000;
+      let px = M.tx, py = M.ty, on = M.inside, fs = r.height / .8, T = performance.now() / 1000, boost = M.down ? 1.5 : 1;
+      if (m.boom) {                                   // the blast: a reach that grows from the click and then lets go
+        const b = m.boom; b.t++; if (b.t > 40) m.boom = null;
+        else if (!M.down || b.t < 8) { px = b.x; py = b.y; on = true; boost = 1 + Math.sin(b.t / 40 * Math.PI) * 2.2; }
+      }
       // Crossing into a letter plays its note; the upper half of the name is an octave up.
       let hi = -1;
       if (on && py > r.top - r.height * .1 && py < r.bottom + r.height * .1)
@@ -1206,11 +1325,11 @@
       if (hi !== m.hi) { m.hi = hi; if (hi >= 0) pluck(hi + (py < r.top + r.height * .45 ? 5 : 0), Math.min(1, Math.hypot(M.vx, M.vy) / 18), px / innerWidth * 1.4 - .7); }
       if (CANVAS.has(m.mode)) {
         if (!m.g) return;
-        const lx = px - r.left + m.P, ly = py - r.top + m.P, R = fs * .5;
+        const lx = px - r.left + m.P, ly = py - r.top + m.P, R = fs * .5 * boost;
         DRAW[m.mode](m, lx, ly, on && lx > -R && ly > -R && lx < m.Wc + R && ly < m.Hc + R, R, T, fs);
         return;
       }
-      const R = fs * .75;
+      const R = fs * .75 * boost;
       m.wave += .12; if (m.wave > 80) m.wave = -2;    // every so often a ripple runs through the name on its own
       for (let i = 0; i < letters.length; i++) {
         const l = letters[i], el = l.el, dx = r.left + el.offsetLeft + el.offsetWidth / 2 - px, dy = r.top + r.height * .55 - py, d = Math.hypot(dx, dy);
@@ -1234,7 +1353,7 @@
           tint(l, Math.abs(l.y) * 1.2 + Math.abs(l.x) / 40, i, T);
         } else {
           let ax = 0, ay = 0;
-          if (on && d < R * 1.4) { const f = 1 - d / (R * 1.4); ax = dx / (d + 1) * f * 9 + M.vx * f * .5; ay = dy / (d + 1) * f * 9 + M.vy * f * .5; }
+          if (on && d < R * 1.4) { const f = (1 - d / (R * 1.4)) * (M.down && !m.boom ? -.6 : 1); ax = dx / (d + 1) * f * 9 + M.vx * Math.abs(f) * .5; ay = dy / (d + 1) * f * 9 + M.vy * Math.abs(f) * .5; }
           l.vx = (l.vx + ax - l.x * .07) * .84; l.vy = (l.vy + ay - l.y * .07) * .84; l.x += l.vx; l.y += l.vy; l.r += (l.vx * 1.6 - l.r) * .2;
           const key = (l.x * 10 | 0) * 7919 + (l.y * 10 | 0) * 31 + (l.r * 10 | 0);
           if (key !== l.last) { l.last = key; el.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) rotate(${l.r.toFixed(1)}deg)`; }
@@ -1639,7 +1758,37 @@
     const dim = () => veil.style.setProperty('--dim', Math.min(.84, scrollY / (innerHeight * .5) * .84).toFixed(2));
     addEventListener('scroll', dim, { passive: true }); dim();
 
-    cv.addEventListener('click', () => { start(newSeed()); chime(); });
+    // Click: the field or the name reacts. Hold and drag: steer it, or carry a mass or a pole about. R rolls a new one.
+    cv.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      if (e.pointerType === 'mouse') e.preventDefault();   // a drag shouldn't select the page's text
+      const x = e.clientX, y = e.clientY;
+      M.down = true; M.tx = M.x = x; M.ty = M.y = y; M.inside = true; M.ta = 1;
+      if (onMark(x, y)) markPoke(x, y);
+      else if (!reduce) { grab = pickUp(x, y); if (!grab) poke(x, y); }
+    });
+    addEventListener('pointermove', e => { if (grab) { grab.x = e.clientX / W; grab.y = e.clientY / H; } }, { passive: true });
+    const release = () => { M.down = false; grab = null; };
+
+    // Tilt. The reading is turned to match the screen's rotation, and measured from how the phone has been
+    // held lately, so holding it still at any angle comes to rest and only tipping it moves things.
+    let T0 = null, TA = null;
+    function onTilt(e) {
+      if (e.beta == null || e.gamma == null) return;
+      const a = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) % 360, g = e.gamma, b = e.beta;
+      const [x, y] = a === 90 ? [b, -g] : a === 270 || a === -90 ? [-b, g] : a === 180 ? [-g, -b] : [g, b];
+      if (!T0 || TA !== a) { T0 = { x, y }; TA = a; }
+      T0.x += (x - T0.x) * .004; T0.y += (y - T0.y) * .004;
+      WND.gx = Math.max(-1.5, Math.min(1.5, (x - T0.x) / 22)); WND.gy = Math.max(-1.5, Math.min(1.5, (y - T0.y) / 22));
+    }
+    addEventListener('deviceorientation', onTilt);
+    // iPhones only report tilt after asking, and only from a tap.
+    let asked = false;
+    addEventListener('pointerdown', () => {
+      if (asked || !window.DeviceOrientationEvent || !DeviceOrientationEvent.requestPermission) return;
+      asked = true; DeviceOrientationEvent.requestPermission().catch(() => {});
+    });
+    addEventListener('pointerup', release); addEventListener('pointercancel', release); addEventListener('blur', release);
     addEventListener('keydown', e => { if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) start(newSeed()); });
     let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => start(G.seed), 250); });
   })();
